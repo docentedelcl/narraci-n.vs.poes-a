@@ -1,0 +1,3006 @@
+<!DOCTYPE html>
+<html lang="es"><head><script data-bard-client-injected="true">
+  document.addEventListener('input', (event) => {
+    if (event.target && (event.target.isContentEditable || event.target.hasAttribute('contenteditable'))) {
+      const clonedDoc = document.cloneNode(true);
+      const injectedScripts = clonedDoc.querySelectorAll('[data-bard-client-injected="true"]');
+      injectedScripts.forEach(el => el.remove());
+      window.parent.postMessage({
+        type: 'inlineEdit',
+        html: '<!DOCTYPE html>\n' + clonedDoc.documentElement.outerHTML
+      }, '*');
+    }
+  });
+</script><script data-bard-client-injected="true">(function(){'use strict';window.addEventListener("message",a=>{a.data&&a.data.type==="SUPPLEMENTAL_DATA_UPDATE"&&window.dispatchEvent(new CustomEvent("supplementaldataupdate",{detail:a.data.data}))});}).call(this);
+</script><script data-bard-client-injected="true">(function() {
+  const SCROLL_KEYS = new Set([
+    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+    ' ', 'Spacebar', 'PageUp', 'PageDown', 'Home', 'End',
+  ]);
+  const HORIZONTAL_KEYS = new Set(['ArrowLeft', 'ArrowRight']);
+
+  function isTextEntryTarget(target) {
+    if (!target) return false;
+    const tagName = target.tagName;
+    return tagName === 'INPUT' || tagName === 'TEXTAREA' ||
+        tagName === 'SELECT' || target.isContentEditable === true;
+  }
+
+  // An element absorbs the key only if it both overflows on the axis being
+  // scrolled and is configured to scroll on that axis. The cheap dimension
+  // test runs first because getComputedStyle forces a style recalc, and this
+  // runs on every keypress. Each axis is read from its own longhand: the
+  // 'overflow' shorthand serializes as two values when the axes differ, which
+  // is the common 'overflow-x: hidden; overflow-y: auto' pane.
+  function canScroll(node, horizontal) {
+    const overflows = horizontal ? node.scrollWidth > node.clientWidth
+                                 : node.scrollHeight > node.clientHeight;
+    if (!overflows) return false;
+    const style = window.getComputedStyle(node);
+    const overflow = horizontal ? style.overflowX : style.overflowY;
+    return overflow === 'auto' || overflow === 'scroll';
+  }
+
+  // Walks up from the event target so nested scrollers keep their behavior.
+  // <body> is included because pages that pin the root height make it the
+  // scroll container.
+  function hasScrollableAncestor(target, horizontal) {
+    let node = target;
+    while (node && node !== document.documentElement) {
+      if (canScroll(node, horizontal)) return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  function rootCanScroll(horizontal) {
+    const scroller = document.scrollingElement || document.documentElement;
+    if (!scroller) return false;
+    // Tolerate a pixel of rounding so subpixel layouts do not look scrollable.
+    return horizontal ? scroller.scrollWidth > window.innerWidth + 1
+                      : scroller.scrollHeight > window.innerHeight + 1;
+  }
+
+  window.addEventListener('keydown', function(event) {
+    if (!SCROLL_KEYS.has(event.key)) return;
+    if (event.defaultPrevented) return;
+    // Alt and Meta turn arrows into browser history navigation, and Ctrl is
+    // reserved for shortcuts, so none of them are scroll intent.
+    if (event.altKey || event.metaKey || event.ctrlKey) return;
+
+    const target = event.target;
+    if (isTextEntryTarget(target)) return;
+
+    // Anything that can still absorb the scroll gets to keep it.
+    const horizontal = HORIZONTAL_KEYS.has(event.key);
+    if (rootCanScroll(horizontal)) return;
+    if (hasScrollableAncestor(target, horizontal)) return;
+
+    event.preventDefault();
+  }, {capture: true, passive: false});
+})();</script><script data-bard-client-injected="true">
+let realOriginalGetUserMedia = null;
+if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+  realOriginalGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+}
+
+(function() {
+  if (navigator.mediaDevices && navigator.mediaDevices.__proto__) {
+    try {
+      Object.defineProperty(navigator.mediaDevices.__proto__, 'getUserMedia', {
+        get: function() {
+          return undefined; // Or throw an error
+        },
+        configurable: false
+      });
+    } catch (error) {
+      console.error("Error defining prototype getter:", error);
+    }
+  }
+})();
+
+(function() {
+  const pendingMediaResolvers = {};
+  let nextMediaPromiseId = 0;
+
+  function requestMediaPermissions(constraints) {
+    const mediaPromiseId = nextMediaPromiseId++;
+    const promise = new Promise((resolve, reject) => {
+      pendingMediaResolvers[mediaPromiseId] = (granted) => {
+        delete pendingMediaResolvers[mediaPromiseId];
+        resolve(granted);
+      };
+    });
+
+    window.parent.postMessage({
+      type: 'requestMediaPermission',
+      constraints: constraints,
+      promiseId: mediaPromiseId,
+    }, '*');
+
+    return promise;
+  }
+
+  let originalGetUserMedia = realOriginalGetUserMedia;
+
+  function interceptGetUserMedia() {
+    if (navigator.mediaDevices) {
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+        value: function(constraints) {
+          return requestMediaPermissions(constraints).then((granted) => {
+            if (granted) {
+              if (originalGetUserMedia) {
+                return originalGetUserMedia(constraints);
+              } else {
+                throw new Error("Original getUserMedia not available.");
+              }
+            } else {
+              throw new DOMException('Permission denied', 'NotAllowedError');
+            }
+          });
+        },
+        writable: false,
+        configurable: false
+      });
+    }
+  }
+
+  interceptGetUserMedia();
+
+  const observer = new MutationObserver(function(mutationsList, observer) {
+    for (const mutation of mutationsList) {
+      if (mutation.type === 'reconfigured' && mutation.name === 'getUserMedia' && mutation.object === navigator.mediaDevices) {
+        interceptGetUserMedia();
+      } else if (mutation.type === 'attributes' && mutation.attributeName === 'getUserMedia' && mutation.target === navigator.mediaDevices) {
+        interceptGetUserMedia();
+      } else if (mutation.type === 'childList' && mutation.addedNodes) {
+        mutation.addedNodes.forEach(node => {
+          if (node === navigator.mediaDevices) {
+            interceptGetUserMedia();
+          }
+        });
+      }
+    }
+  });
+
+  function interceptSpeechRecognition() {
+    if (!window.SpeechRecognition && !window.webkitSpeechRecognition) {
+      return;
+    }
+
+    const OriginalSpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    const SpeechRecognitionWrapper = function(...args) {
+      const recognizer = new OriginalSpeechRecognition(...args);
+      const originalStart = recognizer.start.bind(recognizer);
+
+      recognizer.start = function() {
+        requestMediaPermissions({ audio: true }).then(granted => {
+          if (granted) {
+            originalStart();
+          } else {
+            const errorEvent = new SpeechRecognitionErrorEvent('error');
+            errorEvent.error = 'not-allowed'; // This is the standard error for permission denial.
+            recognizer.dispatchEvent(errorEvent);
+          }
+        });
+      };
+
+      return recognizer;
+    };
+
+    SpeechRecognitionWrapper.prototype = OriginalSpeechRecognition.prototype;
+    SpeechRecognitionWrapper.prototype.constructor = SpeechRecognitionWrapper;
+
+    if (window.SpeechRecognition) {
+      window.SpeechRecognition = SpeechRecognitionWrapper;
+    }
+    if (window.webkitSpeechRecognition) {
+      window.webkitSpeechRecognition = SpeechRecognitionWrapper;
+    }
+  }
+
+  interceptSpeechRecognition();
+
+  window.addEventListener('message', function(event) {
+    if (event.data) {
+      if (event.data.type === 'resolveMediaPermission') {
+        const { promiseId, granted } = event.data;
+        if (pendingMediaResolvers[promiseId]) {
+          pendingMediaResolvers[promiseId](granted);
+        }
+      }
+    }
+  });
+
+})();</script><script ws-interception-config="{&quot;parentOrigin&quot;:&quot;https://gemini.google.com&quot;,&quot;proxiedDomains&quot;:[]}" data-bard-client-injected="true">(function(){'use strict';var u=typeof Object.defineProperties=="function"?Object.defineProperty:function(b,d,e){if(b==Array.prototype||b==Object.prototype)return b;b[d]=e.value;return b};function v(b){b=["object"==typeof globalThis&&globalThis,b,"object"==typeof window&&window,"object"==typeof self&&self,"object"==typeof global&&global];for(var d=0;d<b.length;++d){var e=b[d];if(e&&e.Math==Math)return e}throw Error("Cannot find global object");}var w=v(this);
+function y(b,d){if(d)a:{var e=w;b=b.split(".");for(var h=0;h<b.length-1;h++){var k=b[h];if(!(k in e))break a;e=e[k]}b=b[b.length-1];h=e[b];d=d(h);d!=h&&d!=null&&u(e,b,{configurable:!0,writable:!0,value:d})}}function z(b){function d(h){return b.next(h)}function e(h){return b.throw(h)}return new Promise(function(h,k){function m(n){n.done?h(n.value):Promise.resolve(n.value).then(d,e).then(m,k)}m(b.next())})}y("globalThis",function(b){return b||w});/*
+
+ Copyright The Closure Library Authors.
+ SPDX-License-Identifier: Apache-2.0
+*/
+function A(b,d){function e(){}e.prototype=d.prototype;b.i=d.prototype;b.prototype=new e;b.prototype.constructor=b;b.h=function(h,k,m){for(var n=Array(arguments.length-2),p=2;p<arguments.length;p++)n[p-2]=arguments[p];return d.prototype[k].apply(h,n)}};function B(b,d,e="*"){function h(a){if(typeof a==="string")return F.encode(a).buffer;if(a instanceof ArrayBuffer)return a.slice(0);if(ArrayBuffer.isView(a))return a.buffer.slice(a.byteOffset,a.byteOffset+a.byteLength);throw Error("Invalid data type");}function k(a){a=h(a);var f={type:"send",data:new Uint8Array(a)},g;(g=r)==null||g.postMessage(f,[a])}function m(){if(!r)throw Error("Data port not captured yet.");r.onmessage=a=>{if(a.data.type==="message"){a=new MessageEvent("message",{data:G.decode(a.data.data)});
+let f;(f=c.onmessage)==null||f.call(c,a);c.dispatchEvent(a)}}}function n(){if(!t)throw Error("Control port not captured yet.");t.onmessage=a=>{switch(a.data.type){case "open":l=1;var f=new Event("open"),g;(g=c.onopen)==null||g.call(c,f);c.dispatchEvent(f);q.forEach(H=>{k(H)});q=[];break;case "close":g=a.data;l=3;g=new CloseEvent("close",{code:g.code,reason:g.reason,wasClean:g.wasClean});(f=c.onclose)==null||f.call(c,g);c.dispatchEvent(g);break;case "error":l=3;f=new Event("error");let x;(x=c.onerror)==
+null||x.call(c,f);c.dispatchEvent(f)}}}function p(a){return z(function*(){var f=new MessageChannel;t=f.port1;var g=new MessageChannel;r=g.port1;n();m();window.parent.postMessage({type:"websocket_open",portOrdering:["control","data"],url:b,protocols:a||[],connectionId:I},e,[f.port2,g.port2])}())}var c=Reflect.construct(EventTarget,[],new.target);c.CONNECTING=0;c.OPEN=1;c.CLOSING=2;c.CLOSED=3;c.url=b;c.binaryType="arraybuffer";c.protocol="";c.extensions="";var l=0,t=null,r=null,q=[],F=new TextEncoder,
+G=new TextDecoder;c.onopen=null;c.onmessage=null;c.onclose=null;c.onerror=null;Object.defineProperty(c,"readyState",{get:()=>l,enumerable:!0,configurable:!0});Object.defineProperty(c,"bufferedAmount",{get:()=>{var a=0;q.forEach(f=>{a+=typeof f==="string"?f.length:f.byteLength});return a},enumerable:!0,configurable:!0});var I=function(){var a;return((a=globalThis.crypto)==null?0:a.randomUUID)?globalThis.crypto.randomUUID():"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,f=>{var g=Math.random()*
+16|0;return(f==="x"?g:g&3|8).toString(16)})}();c.send=a=>{if(l===1)a instanceof Blob?a.arrayBuffer().then(f=>{k(f)}):k(a);else if(l===0)if(typeof a==="string")q.push(a);else if(a instanceof ArrayBuffer||ArrayBuffer.isView(a))q.push(h(a));else throw Error("Sending Blob is not supported before the connection is open.");else console.debug("WebSocket send called in CLOSING or CLOSED state; ignored.")};c.close=(a=1E3,f="")=>{if(l!==2&&l!==3){l=2;a={type:"close",code:a,reason:f,wasClean:a===1E3};var g;
+(g=t)==null||g.postMessage(a)}};Promise.resolve().then(()=>p(d));return c}A(B,EventTarget);var C=document.currentScript,D=C==null?void 0:C.getAttribute("ws-interception-config");if(!D)throw Error("WebSocket Interceptor: Missing ws-interception-config attribute in the script tag.");var E=JSON.parse(D);if(!E.parentOrigin||typeof E.parentOrigin!=="string")throw Error("WebSocket Interceptor: Invalid parentOrigin in ws-interception-config");
+(function(b){var d=Object.getOwnPropertyDescriptor(window,"WebSocket");if(!d||d.writable||d.configurable)d=Object.assign(function(e,h){try{let k=(new URL(e)).hostname;if(b.proxiedDomains.some(m=>k===m||k.endsWith(`.${m}`)))return new B(e,h,b.parentOrigin)}catch(k){throw window.parent.postMessage({type:"websocket_blocked",url:e,reason:"blocked_invalid_url"},b.parentOrigin),new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");}window.parent.postMessage({type:"websocket_blocked",
+url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");},{CONNECTING:0,OPEN:1,CLOSING:2,CLOSED:3}),Object.defineProperty(window,"WebSocket",{value:d,writable:!1,configurable:!1})})({proxiedDomains:E.proxiedDomains||[],parentOrigin:E.parentOrigin});}).call(this);
+</script><script data-bard-client-injected="true">((function(modelInformation) {
+  const originalFetch = window.fetch;
+  // TODO: b/421908508 - Move these out of the script and match all generative AI model calls.
+  let googleLlmBaseApiUrls = [
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':streamGenerateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predict',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predictLongRunning',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageEditModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageTransformModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predict',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predictLongRunning',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.ttsModelName + ':generateContent',
+  ];
+  modelInformation.deprecatedTextModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+    );
+  });
+  modelInformation.deprecatedImageModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predict',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predictLongRunning',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+  modelInformation.deprecatedGenerateImageModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+  modelInformation.deprecatedImageTransformModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+
+  const pendingFetchResolvers = {};
+  let nextPromiseId = 0;
+
+  function handleStringInput(input, optionsArgument) {
+    const actualUrl = input;
+    const fetchCallArgs = [actualUrl, optionsArgument];
+    const effectiveOptions = optionsArgument || {};
+    const bodyForApiKeyCheck = effectiveOptions.body;
+    const bodyForPostMessage = effectiveOptions.body;
+    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
+  }
+
+  function handleRequestInput(input, optionsArgument) {
+    const actualUrl = input.url;
+    const fetchCallArgs = [input, optionsArgument];
+    const effectiveOptions = { method: input.method, headers: new Headers(input.headers) };
+    let bodyForApiKeyCheck;
+    let bodyForPostMessage;
+
+    if (optionsArgument) {
+      if (optionsArgument.method) effectiveOptions.method = optionsArgument.method;
+      if (optionsArgument.headers) effectiveOptions.headers = new Headers(optionsArgument.headers);
+      if ('body' in optionsArgument) {
+        bodyForApiKeyCheck = optionsArgument.body;
+        bodyForPostMessage = optionsArgument.body;
+      } else {
+        bodyForApiKeyCheck = undefined;
+        bodyForPostMessage = input.body;
+      }
+    } else {
+      bodyForApiKeyCheck = undefined;
+      bodyForPostMessage = input.body;
+    }
+    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
+  }
+
+  window.fetch = function(input, optionsArgument) {
+    let actualUrl;
+    let fetchCallArgs;
+    let effectiveOptions = {};
+    let bodyForApiKeyCheck;
+    let bodyForPostMessage;
+
+    if (typeof input === 'string') {
+      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleStringInput(input, optionsArgument));
+    } else if (input instanceof Request) {
+      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleRequestInput(input, optionsArgument));
+    } else {
+      return originalFetch.apply(window, [input, optionsArgument]);
+    }
+
+    effectiveOptions.method = effectiveOptions.method || 'GET';
+    if (!effectiveOptions.headers) {
+      effectiveOptions.headers = new Headers();
+    }
+
+
+    if (typeof actualUrl === 'string' && googleLlmBaseApiUrls.some((url) => actualUrl.startsWith(url))) {
+      let apiKeyIsNull = true;
+
+      const regex = new RegExp("models/([^:]+)");
+      const modelNameMatch = actualUrl.match(regex);
+      const modelName = modelNameMatch ? modelNameMatch[1] : 'unspecified';
+
+
+      try {
+        const urlObject = new URL(actualUrl);  // Use URL object for robust parsing
+        const apiKeyParam = urlObject.searchParams.get('key');
+        if (apiKeyParam) {
+          apiKeyIsNull = false;
+        }
+      } catch (e) {
+        // Continue checks even if URL parsing fails
+      }
+
+      if (apiKeyIsNull && effectiveOptions.headers) {
+        const h = new Headers(effectiveOptions.headers);
+        const apiKeyHeaderValue = h.get('X-API-Key') || h.get('x-api-key');
+        if (apiKeyHeaderValue) {
+          apiKeyIsNull = false;
+          return originalFetch.apply(window, fetchCallArgs);
+        }
+      }
+
+      if (apiKeyIsNull && effectiveOptions.method && ['POST', 'PUT', 'PATCH'].includes(effectiveOptions.method.toUpperCase()) && typeof bodyForApiKeyCheck === 'string') {
+        try {
+          const bodyData = JSON.parse(bodyForApiKeyCheck);
+          if (bodyData && bodyData.apiKey) {
+            apiKeyIsNull = false;
+            return originalFetch.apply(window, fetchCallArgs);
+          }
+        } catch (e) {
+          // Ignore JSON parsing errors
+        }
+      }
+
+      if(apiKeyIsNull) {
+        const promiseId = nextPromiseId++;
+        const promise = new Promise((resolve) => {
+          pendingFetchResolvers[promiseId] = (resolvedResponse) => {
+            delete pendingFetchResolvers[promiseId];
+            resolve(resolvedResponse);
+          };
+        });
+
+        let serializedBodyForPostMessage;
+        if (typeof bodyForPostMessage === 'string' || bodyForPostMessage == null) {
+            serializedBodyForPostMessage = bodyForPostMessage;
+        } else if (bodyForPostMessage instanceof ReadableStream) {
+            serializedBodyForPostMessage = null;
+        } else {
+            try {
+                serializedBodyForPostMessage = JSON.stringify(bodyForPostMessage);
+            } catch (e) {
+                serializedBodyForPostMessage = null;
+            }
+        }
+
+        const messageOptions = {
+            method: effectiveOptions.method,
+            headers: Object.fromEntries(new Headers(effectiveOptions.headers).entries()),
+            body: serializedBodyForPostMessage
+        };
+
+        window.parent.postMessage({
+          type: 'requestFetch',
+          url: actualUrl,
+          modelName: modelName,
+          options: messageOptions,
+          promiseId: promiseId,
+        }, '*');
+
+        return promise;
+      }
+      return originalFetch.apply(window, fetchCallArgs);
+    }
+    return originalFetch.apply(window, fetchCallArgs);
+  };
+
+  window.addEventListener('message', function(event) {
+    if (event.data && event.data.type === 'resolveFetch') {
+      const { promiseId, response } = event.data;
+      if (pendingFetchResolvers[promiseId]) {
+        try {
+          const reconstructedResponse = new Response(response.body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers: new Headers(response.headers),
+          });
+          pendingFetchResolvers[promiseId](reconstructedResponse);
+        } catch (error) {
+          pendingFetchResolvers[promiseId](new Response(null, { status: 500, statusText: "Interceptor Response Reconstruction Error" }));
+        }
+      }
+    }
+  });
+
+}))({"textModelName":"gemini-3.5-flash-lite","imageModelName":"imagen-4.0-generate-001","imageEditModelName":"gemini-3.1-flash-image","imageTransformModelName":"gemini-3-pro-image","videoModelName":"veo-2.0-generate-001","ttsModelName":"gemini-2.5-flash-preview-tts","deprecatedTextModelNames":["gemini-2.0-flash","gemini-2.5-flash","gemini-2.5-flash-preview-04-17","gemini-2.5-flash-preview-05-20","gemini-2.5-flash-preview-09-2025","gemini-3-flash-preview","gemini-3.8-flash"],"deprecatedImageModelNames":["imagen-3.0-generate-001","imagen-3.0-generate-002"],"deprecatedGenerateImageModelNames":["gemini-2.5-flash-image-preview","gemini-2.5-flash-image","gemini-3.1-flash-image-preview"],"deprecatedImageTransformModelNames":["gemini-3-pro-image-preview-11-2025"]})</script><script data-bard-client-injected="true">(function() {
+  const OVERLAY_SELECTOR =
+    'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="combobox"]';
+
+  function isVisibleOverlay(element) {
+    if (element.closest('[hidden], [aria-hidden="true"], [inert]')) {
+      return false;
+    }
+    if (window.getComputedStyle(element).visibility === 'hidden') {
+      return false;
+    }
+    for (let cur = element; cur; cur = cur.parentElement) {
+      if (window.getComputedStyle(cur).display === 'none') {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function hasOpenOverlay() {
+    const candidates = document.querySelectorAll(OVERLAY_SELECTOR);
+    for (let i = 0; i < candidates.length; i++) {
+      if (isVisibleOverlay(candidates[i])) {
+        return true;
+      }
+    }
+    try {
+      if (document.querySelector('[popover]:popover-open')) {
+        return true;
+      }
+    } catch (e) {
+      // Ignore engines that do not support :popover-open.
+    }
+    return false;
+  }
+
+  function isNonEmptySearchInput(target) {
+    return (
+      Boolean(target) &&
+      target.tagName === 'INPUT' &&
+      typeof target.type === 'string' &&
+      target.type.toLowerCase() === 'search' &&
+      typeof target.value === 'string' &&
+      target.value.length > 0
+    );
+  }
+
+  function shouldIgnoreEscape(event) {
+    return (
+      event.key !== 'Escape' ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.isComposing ||
+      event.repeat ||
+      event.keyCode === 229 ||
+      isNonEmptySearchInput(event.target)
+    );
+  }
+
+  let shouldIgnoreCaptureState = false;
+
+  window.addEventListener(
+    'keydown',
+    function(event) {
+      if (event.key === 'Escape') {
+        shouldIgnoreCaptureState =
+          hasOpenOverlay() || isNonEmptySearchInput(event.target);
+      }
+    },
+    {capture: true},
+  );
+
+  window.addEventListener('keydown', function(event) {
+    if (
+      shouldIgnoreEscape(event) ||
+      event.defaultPrevented ||
+      shouldIgnoreCaptureState
+    ) {
+      return;
+    }
+    const wasBlockedOnCapture = shouldIgnoreCaptureState;
+    queueMicrotask(function() {
+      if (event.defaultPrevented || wasBlockedOnCapture) {
+        return;
+      }
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({'type': 'escapeKey'}, '*');
+      }
+    });
+  });
+})();</script><script data-bard-client-injected="true">(function() {
+  function normalizeSlug(str) {
+    try {
+      return str
+        .trim()
+        .toLowerCase()
+        .replace(/[^p{L}p{N}s_-]/gu, '')
+        .replace(/s+/g, '-');
+    } catch (e) {
+      return str
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9s_-]/g, '')
+        .replace(/s+/g, '-');
+    }
+  }
+
+  function findTargetElement(hash) {
+    if (!hash || hash === '#') {
+      return null;
+    }
+    const rawId = hash.startsWith('#') ? hash.slice(1) : hash;
+    let decodedId = rawId;
+    try {
+      decodedId = decodeURIComponent(rawId);
+    } catch (e) {
+      // Ignore URI malformed errors.
+    }
+
+    // 1. Direct ID match (raw and decoded).
+    let target = document.getElementById(rawId) || document.getElementById(decodedId);
+    if (target) {
+      return target;
+    }
+
+    // 2. Name attribute match (<a name="...">).
+    try {
+      if (typeof CSS !== 'undefined' && CSS.escape) {
+        target =
+          document.querySelector('[name="' + CSS.escape(rawId) + '"]') ||
+          document.querySelector('[name="' + CSS.escape(decodedId) + '"]');
+      } else {
+        const namedElements = document.getElementsByName(rawId);
+        if (namedElements && namedElements.length > 0) {
+          return namedElements[0];
+        }
+      }
+    } catch (e) {
+      // Ignore querySelector syntax errors.
+    }
+    if (target) {
+      return target;
+    }
+
+    // 3. Match heading text by slug (for Markdown TOCs where headings lack explicit IDs).
+    const targetSlug = normalizeSlug(decodedId);
+    if (targetSlug) {
+      for (const heading of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
+        if (normalizeSlug(heading.textContent || '') === targetSlug) {
+          return heading;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  document.addEventListener('click', function(event) {
+    const target = event.target;
+    const anchor = target && typeof target.closest === 'function' ? target.closest('a') : null;
+    if (!anchor) {
+      return;
+    }
+
+    const href = anchor.getAttribute('href');
+    if (
+      !href ||
+      href.trim().toLowerCase().startsWith('javascript:') ||
+      anchor.hasAttribute('download')
+    ) {
+      return;
+    }
+
+    // Check if the link is an in-page hash / anchor link.
+    if (href.startsWith('#')) {
+      event.preventDefault();
+      const targetElement = findTargetElement(href);
+      if (targetElement) {
+        targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
+      }
+      return;
+    }
+
+    // Check if the URL has the same origin/pathname but with a hash.
+    try {
+      const url = new URL(anchor.href, window.location.href);
+      if (
+        url.hash &&
+        url.origin === window.location.origin &&
+        url.pathname === window.location.pathname
+      ) {
+        event.preventDefault();
+        const targetElement = findTargetElement(url.hash);
+        if (targetElement) {
+          targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
+        }
+        return;
+      }
+    } catch (e) {
+      // Fall through if URL parsing fails.
+    }
+
+    // For all external or full navigation links, prevent iframe-level navigation
+    // (which breaks in AGSA WebView or sandboxed iframes) and ensure they open
+    // safely in a new tab/window.
+    if (anchor.target !== '_blank') {
+      event.preventDefault();
+      window.open(anchor.href, '_blank', 'noopener,noreferrer');
+    }
+  }, {capture: true});
+})();</script><script data-bard-client-injected="true">(function(){'use strict';function a(){window.parent.postMessage({type:"interaction"},"*")}window.addEventListener("click",a,{capture:!0,passive:!0});window.addEventListener("touchstart",a,{capture:!0,passive:!0});window.addEventListener("keydown",a,{capture:!0,passive:!0});}).call(this);
+</script><script data-bard-client-injected="true">(function() {
+  const originalConsoleLog = console.log;
+  const originalConsoleError = console.error;
+
+    /**
+   * Normalizes an error event or a promise rejection reason into a structured error object.
+   * @param {*} errorEventOrReason The error object or reason.
+   * @return {object} Structured error data { message, name, stack }.
+   */
+  function getErrorObject(errorEventOrReason) {
+    if (errorEventOrReason instanceof Error) {
+      return {
+        message: errorEventOrReason.message,
+        name: errorEventOrReason.name,
+        stack: errorEventOrReason.stack,
+      };
+    }
+    // Fallback for non-Error objects.
+    try {
+      return {
+        message: JSON.stringify(errorEventOrReason),
+        name: 'UnknownErrorType',
+        stack: null,
+      };
+    } catch (e) {
+      return {
+        message: String(errorEventOrReason),
+        name: 'UnknownErrorTypeNonStringifiable',
+        stack: null,
+      };
+    }
+  }
+
+  /**
+   * Converts an array of arguments (from log/error) into a single string.
+   * Handles Error objects specially to include their message and stack.
+   * @param {Array<*>} args - Arguments passed to console methods.
+   * @return {string} A string representation of the arguments.
+   */
+  function stringifyArgs(args) {
+    return args
+      .map((arg) => {
+        if (arg instanceof Error) {
+          const {message, stack} = arg;
+          return `Error: ${message}${stack ? ('\nStack: ' + stack) : ''}`;
+        }
+        if (typeof arg === 'object' && arg !== null) {
+          try {
+            return JSON.stringify(arg);
+          } catch (error) {
+            return '[Circular Object]';
+          }
+        } else {
+          return String(arg);
+        }
+      })
+      .join(' ');
+  }
+
+  console.log = function(...args) {
+    const logString = stringifyArgs(args);
+    window.parent.postMessage({ type: 'log', message: logString }, '*');
+    originalConsoleLog.apply(console, args);
+  };
+
+  console.error = function(...args) {
+    let errorData;
+    if (args.length > 0 && args[0] instanceof Error) {
+      const err = args[0];
+      // If the first arg is an Error, capture its details.
+      errorData = {
+        type: 'error',
+        source: 'CONSOLE_ERROR',
+        ...getErrorObject(err),
+        rawArgsString: stringifyArgs(args.slice(1)),
+        timestamp: new Date().toISOString(),
+      };
+    } else {
+      // If not an Error object, treat all args as a general error message.
+      errorData = {
+        type: 'error',
+        source: 'CONSOLE_ERROR',
+        message: stringifyArgs(args),
+        name: 'ConsoleLoggedError',
+        stack: null,
+        timestamp: new Date().toISOString(),
+      };
+    }
+    window.parent.postMessage(errorData, '*');
+    originalConsoleError.apply(console, args);
+  };
+
+  // Listen for global unhandled synchronous errors.
+  window.addEventListener('error', function(event) {
+    const errorDetails = event.error ? getErrorObject(event.error) : {
+      message: event.message,
+      name: 'GlobalError',
+      stack: null,
+      filename: event.filename,
+      lineno: event.lineno,
+      colno: event.colno,
+    };
+
+    window.parent.postMessage({
+      type: 'error',
+      source: 'global',
+      ...errorDetails,
+      message: errorDetails.message || event.message,
+      timestamp: new Date().toISOString(),
+    }, '*');
+  });
+
+  // Listen for unhandled promise rejections (asynchronous errors).
+  window.addEventListener('unhandledrejection', function(event) {
+    const errorDetails = getErrorObject(event.reason);
+
+    window.parent.postMessage({
+      type: 'error',
+      source: 'unhandledrejection',
+      ...errorDetails,
+      message: errorDetails.message || 'Unhandled Promise Rejection',
+      timestamp: new Date().toISOString(),
+    }, '*');
+  });
+
+})();</script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Lengua 1.º ESO · Texto Narrativo y Texto Poético</title>
+  <!-- Librería JSZip para generar el archivo ZIP descargable con un clic -->
+  
+  <style>
+    :root {
+      --bg: #f4f7fb;
+      --surface: #ffffff;
+      --primary: #2563eb;
+      --primary-dark: #1d4ed8;
+      --primary-light: #dbeafe;
+      --poem-bg: #fdf8f6;
+      --poem-border: #e7d5cd;
+      --text: #1e293b;
+      --text-muted: #475569;
+      --border: #cbd5e1;
+      --success: #16a34a;
+      --success-bg: #dcfce7;
+      --error: #dc2626;
+      --error-bg: #fee2e2;
+      --radius: 16px;
+      --shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      font-size: 16px;
+      line-height: 1.55;
+      padding-bottom: 40px;
+    }
+
+    /* Topbar fija */
+    .topbar {
+      background: var(--surface);
+      border-bottom: 2px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+    }
+
+    .topbar-inner {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 10px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .badge {
+      background: var(--primary);
+      color: #fff;
+      font-weight: 700;
+      font-size: 0.75rem;
+      padding: 4px 10px;
+      border-radius: 999px;
+      letter-spacing: 0.5px;
+    }
+
+    .brand h1 {
+      font-size: 1.1rem;
+      margin: 0;
+      color: var(--text);
+    }
+
+    .student-box {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .student-box input {
+      padding: 8px 12px;
+      border: 2px solid var(--border);
+      border-radius: 12px;
+      font-size: 0.95rem;
+      min-width: 190px;
+      background: #f8fafc;
+    }
+
+    .student-box input:focus {
+      outline: none;
+      border-color: var(--primary);
+      background: #fff;
+    }
+
+    .progress-wrapper {
+      background: #e2e8f0;
+      height: 22px;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .progress-bar {
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 0%;
+      background: linear-gradient(90deg, #3b82f6, #16a34a);
+      transition: width 0.3s ease;
+    }
+
+    .progress-text {
+      position: relative;
+      z-index: 1;
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: #0f172a;
+    }
+
+    /* Contenedor ancho optimizado para pantalla partida */
+    .container {
+      max-width: 1360px;
+      margin: 14px auto;
+      padding: 0 14px;
+    }
+
+    .tabs {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 8px;
+      margin-bottom: 12px;
+      scrollbar-width: none;
+    }
+
+    .tabs::-webkit-scrollbar {
+      display: none;
+    }
+
+    .tab {
+      flex: 0 0 auto;
+      padding: 9px 14px;
+      border-radius: 12px;
+      border: 2px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-weight: 700;
+      font-size: 0.92rem;
+      cursor: pointer;
+      min-height: 42px;
+      transition: all 0.15s ease;
+    }
+
+    .tab.active {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+    }
+
+    .tab.completed {
+      border-color: var(--success);
+      background: var(--success-bg);
+      color: #14532d;
+    }
+
+    .tab.active.completed {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+    }
+
+    /* Diseño de pantalla dividida (Textos fijos a la izquierda + Preguntas a la derecha) */
+    .workspace-layout {
+      display: grid;
+      grid-template-columns: minmax(290px, 42%) 1fr;
+      gap: 16px;
+      align-items: start;
+    }
+
+    .workspace-layout.hidden {
+      display: none;
+    }
+
+    .workspace-layout.single-column {
+      grid-template-columns: 1fr;
+    }
+
+    .side-texts-pane {
+      position: sticky;
+      top: 98px;
+      max-height: calc(100vh - 114px);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .side-texts-pane.collapsed {
+      display: none;
+    }
+
+    .side-texts-card {
+      background: var(--surface);
+      border: 2px solid #bfdbfe;
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      max-height: calc(100vh - 114px);
+      overflow: hidden;
+    }
+
+    .side-tabs {
+      display: flex;
+      gap: 6px;
+      padding: 8px;
+      background: #eff6ff;
+      border-bottom: 1px solid #bfdbfe;
+      flex-shrink: 0;
+    }
+
+    .side-tab {
+      flex: 1;
+      padding: 7px 8px;
+      border-radius: 10px;
+      border: 1px solid #93c5fd;
+      background: #fff;
+      color: #1e3a8a;
+      font-weight: 700;
+      font-size: 0.84rem;
+      cursor: pointer;
+      min-height: 38px;
+    }
+
+    .side-tab.active {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+    }
+
+    .side-texts-scroll {
+      padding: 12px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .compact-reading {
+      padding: 12px !important;
+    }
+
+    .compact-reading .reading-text p {
+      font-size: 0.94rem;
+      margin-bottom: 8px;
+    }
+
+    .activities-pane {
+      min-width: 0;
+    }
+
+    @media (max-width: 680px) {
+      .workspace-layout {
+        grid-template-columns: 1fr;
+      }
+      .side-texts-pane {
+        position: static;
+        max-height: 320px;
+      }
+      .side-texts-card {
+        max-height: 320px;
+      }
+    }
+
+    /* Paneles de paso */
+    .step-panel {
+      display: none;
+    }
+
+    .step-panel.active {
+      display: block;
+      animation: fadeIn 0.25s ease;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .card {
+      background: var(--surface);
+      border-radius: var(--radius);
+      padding: 18px;
+      box-shadow: var(--shadow);
+      border: 1px solid #e2e8f0;
+      margin-bottom: 16px;
+    }
+
+    .intro-banner {
+      background: linear-gradient(135deg, #eff6ff 0%, #f0fdf4 100%);
+      border: 2px solid #bfdbfe;
+    }
+
+    .intro-banner h2 {
+      margin-top: 0;
+      color: #1e3a8a;
+      font-size: 1.25rem;
+    }
+
+    .section-header h2 {
+      margin: 0 0 6px 0;
+      color: var(--primary-dark);
+      font-size: 1.3rem;
+    }
+
+    .section-header p {
+      margin: 0 0 14px 0;
+      color: var(--text-muted);
+    }
+
+    .sub-heading {
+      color: #0f172a;
+      border-left: 5px solid var(--primary);
+      padding-left: 12px;
+      margin-bottom: 12px;
+      font-size: 1.12rem;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+
+    @media (max-width: 720px) {
+      .grid-2 {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* Tarjetas de lectura */
+    .reading-card {
+      background: #f8fafc;
+      border: 2px solid #cbd5e1;
+      border-radius: 14px;
+      padding: 16px;
+    }
+
+    .poem-card {
+      background: var(--poem-bg);
+      border-color: var(--poem-border);
+    }
+
+    .reading-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+      padding-bottom: 8px;
+      margin-bottom: 10px;
+    }
+
+    .reading-head h3 {
+      margin: 0;
+      font-size: 1rem;
+    }
+
+    .reading-text p {
+      margin: 0 0 10px 0;
+      font-size: 0.98rem;
+    }
+
+    .poem-lines p {
+      font-style: italic;
+      padding-left: 10px;
+      border-left: 3px solid #d6b8ab;
+    }
+
+    /* Caja de trucos/ayuda */
+    .tip-box {
+      background: #fefce8;
+      border: 2px solid #fde047;
+      border-radius: 12px;
+      padding: 12px 16px;
+      margin-bottom: 16px;
+    }
+
+    .tip-box p {
+      margin: 0 0 6px 0;
+      color: #854d0e;
+    }
+
+    .tip-box ul {
+      margin: 0;
+      padding-left: 20px;
+    }
+
+    /* Bloques de preguntas */
+    .questions-list {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .q-item {
+      background: #f8fafc;
+      border: 2px solid #e2e8f0;
+      border-radius: 14px;
+      padding: 14px;
+    }
+
+    .q-title {
+      font-weight: 700;
+      margin: 0 0 10px 0;
+      font-size: 1.02rem;
+      color: #0f172a;
+    }
+
+    .q-quote {
+      background: #fff;
+      border-left: 4px solid var(--primary);
+      padding: 9px 12px;
+      margin-bottom: 10px;
+      border-radius: 8px;
+      font-style: italic;
+    }
+
+    /* Botones táctiles de opción */
+    .options-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 8px;
+    }
+
+    .opt-btn {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-align: left;
+      padding: 11px 14px;
+      min-height: 48px;
+      border-radius: 12px;
+      border: 2px solid var(--border);
+      background: #ffffff;
+      color: var(--text);
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.1s ease, border-color 0.15s ease, background 0.15s ease;
+    }
+
+    .opt-btn:active {
+      transform: scale(0.98);
+    }
+
+    .opt-btn:hover {
+      border-color: var(--primary);
+      background: #f0f7ff;
+    }
+
+    .opt-btn:disabled {
+      cursor: default;
+      opacity: 0.72;
+    }
+
+    .opt-btn:disabled:hover {
+      border-color: var(--border);
+      background: #ffffff;
+    }
+
+    .opt-btn.selected-correct,
+    .opt-btn.selected-correct:disabled {
+      background: var(--success-bg);
+      border-color: var(--success);
+      color: #14532d;
+      opacity: 1;
+    }
+
+    .opt-btn.selected-wrong,
+    .opt-btn.selected-wrong:disabled {
+      background: var(--error-bg);
+      border-color: var(--error);
+      color: #7f1d1d;
+      opacity: 1;
+    }
+
+    .opt-btn.reveal-correct,
+    .opt-btn.reveal-correct:disabled {
+      background: #f0fdf4;
+      border-color: #86efac;
+      border-style: dashed;
+      color: #166534;
+      opacity: 1;
+    }
+
+    .opt-letter {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: #e2e8f0;
+      color: #1e293b;
+      font-weight: 800;
+      flex-shrink: 0;
+    }
+
+    .opt-btn.selected-correct .opt-letter {
+      background: var(--success);
+      color: #fff;
+    }
+
+    .opt-btn.selected-wrong .opt-letter {
+      background: var(--error);
+      color: #fff;
+    }
+
+    .feedback-msg {
+      margin-top: 9px;
+      padding: 9px 12px;
+      border-radius: 10px;
+      font-weight: 600;
+      font-size: 0.92rem;
+      display: none;
+    }
+
+    .feedback-msg.show {
+      display: block;
+    }
+
+    .feedback-msg.ok {
+      background: var(--success-bg);
+      color: #14532d;
+    }
+
+    .feedback-msg.err {
+      background: var(--error-bg);
+      color: #7f1d1d;
+    }
+
+    /* Actividad 2: filas de clasificación N / P / A */
+    .classify-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .classify-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: #f8fafc;
+      border: 2px solid #e2e8f0;
+      border-radius: 14px;
+      padding: 11px 14px;
+    }
+
+    .classify-statement {
+      font-weight: 600;
+      flex: 1 1 220px;
+    }
+
+    .npa-group {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .npa-btn {
+      padding: 8px 12px;
+      min-height: 42px;
+      min-width: 84px;
+      border-radius: 11px;
+      border: 2px solid var(--border);
+      background: #fff;
+      font-weight: 700;
+      font-size: 0.88rem;
+      cursor: pointer;
+    }
+
+    .npa-btn:disabled {
+      cursor: default;
+      opacity: 0.7;
+    }
+
+    .npa-btn.selected-correct,
+    .npa-btn.selected-correct:disabled {
+      background: var(--success);
+      color: #fff;
+      border-color: var(--success);
+      opacity: 1;
+    }
+
+    .npa-btn.selected-wrong,
+    .npa-btn.selected-wrong:disabled {
+      background: var(--error);
+      color: #fff;
+      border-color: var(--error);
+      opacity: 1;
+    }
+
+    .npa-btn.reveal-correct,
+    .npa-btn.reveal-correct:disabled {
+      background: var(--success-bg);
+      color: #14532d;
+      border-color: var(--success);
+      border-style: dashed;
+      opacity: 1;
+    }
+
+    /* Botones generales */
+    button {
+      font-family: inherit;
+    }
+
+    .btn-primary, .btn-secondary, .btn-success, .btn-danger, .btn-tts, .btn-nav {
+      padding: 9px 15px;
+      border-radius: 12px;
+      border: none;
+      font-weight: 700;
+      font-size: 0.94rem;
+      cursor: pointer;
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-primary:hover { background: var(--primary-dark); }
+    .btn-secondary { background: #e2e8f0; color: #0f172a; }
+    .btn-secondary.active-toggle { background: #dbeafe; color: #1e40af; border: 2px solid #93c5fd; }
+    .btn-success { background: var(--success); color: #fff; }
+    .btn-danger { background: #fee2e2; color: #991b1b; }
+    .btn-tts {
+      background: #dbeafe;
+      color: #1e40af;
+      padding: 6px 11px;
+      min-height: 36px;
+      font-size: 0.85rem;
+      flex-shrink: 0;
+    }
+
+    .btn-nav {
+      background: #e2e8f0;
+      color: #0f172a;
+      min-width: 130px;
+    }
+
+    .btn-nav.btn-primary {
+      background: var(--primary);
+      color: #fff;
+    }
+
+    .btn-nav:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .bottom-nav {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 16px;
+      padding: 10px 0;
+    }
+
+    #stepIndicator {
+      font-weight: 700;
+      color: var(--text-muted);
+    }
+
+    /* Resumen final */
+    .summary-card {
+      margin-top: 22px;
+      background: #f0fdf4;
+      border: 2px solid #86efac;
+      border-radius: 16px;
+      padding: 18px;
+    }
+
+    .summary-card h3 {
+      margin-top: 0;
+      color: #14532d;
+    }
+
+    .summary-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    /* Modal limpio (sin alert/confirm nativos) */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.5);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 400;
+      padding: 16px;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal-box {
+      background: #fff;
+      border-radius: 18px;
+      max-width: 440px;
+      width: 100%;
+      padding: 22px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2);
+    }
+
+    .modal-box h4 {
+      margin: 0 0 10px 0;
+      font-size: 1.15rem;
+      color: #0f172a;
+    }
+
+    .modal-box p {
+      margin: 0 0 18px 0;
+      color: #334155;
+      white-space: pre-line;
+    }
+
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    @media print {
+      .topbar, .tabs, .bottom-nav, .btn-tts, .summary-actions, .side-texts-pane, .modal-backdrop {
+        display: none !important;
+      }
+      .workspace-layout {
+        display: block !important;
+      }
+      .step-panel {
+        display: block !important;
+      }
+      body {
+        background: #fff;
+        font-size: 14px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- Cabecera fija con nombre del alumno, botón de panel dividido y barra de progreso -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="badge">1.º ESO · LENGUA</span>
+        <h1>Texto Narrativo y Texto Poético</h1>
+      </div>
+      <div class="student-box">
+        <input type="text" id="studentName" placeholder="Escribe tu nombre aquí..." aria-label="Nombre del alumno o alumna">
+        <button id="btnToggleSplit" class="btn-secondary active-toggle" title="Mostrar u ocultar textos al lado" style="display:none;">📖 Panel Textos: Visible</button>
+        
+      </div>
+    </div>
+    <div class="progress-wrapper">
+      <div class="progress-bar" id="progressBar" style="width: 0%;"></div>
+      <span class="progress-text" id="progressText">Progreso: 0/56 (0%)</span>
+    </div>
+  </header>
+
+  <!-- Modal personalizado para notificaciones y confirmación -->
+  <div id="customModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <h4 id="modalTitle">Aviso</h4>
+      <p id="modalMessage"></p>
+      <div class="modal-actions" id="modalActions"></div>
+    </div>
+  </div>
+
+  <main class="container">
+    <!-- Navegación por pestañas táctiles grandes -->
+    <nav class="tabs" id="navTabs" role="tablist">
+      <button class="tab active" data-step="0">📖 Lectura inicial</button>
+      <button class="tab" data-step="1">Act. 1</button>
+      <button class="tab" data-step="2">Act. 2</button>
+      <button class="tab" data-step="3">Act. 3</button>
+      <button class="tab" data-step="4">Act. 4</button>
+      <button class="tab" data-step="5">Act. 5</button>
+      <button class="tab" data-step="6">Act. 6</button>
+      <button class="tab" data-step="7">🏆 Reto Final</button>
+    </nav>
+
+    <!-- PASO 0: LECTURA INICIAL -->
+    <section class="step-panel active" id="step-0">
+      <div class="card intro-banner">
+        <h2>¡Hola! Vamos a trabajar sin tener que escribir</h2>
+        <p>Lee (o escucha pulsando <strong>🔊 Escuchar</strong>) estos dos textos que tratan sobre el mismo tema: <em>una tarde de lluvia y el recuerdo de una persona querida</em>. Después pulsa en <strong>Siguiente</strong>: <strong>los textos se quedarán fijos a la izquierda</strong> para que los tengas siempre delante mientras respondes.</p>
+      </div>
+
+      <div class="grid-2">
+        <article class="card reading-card">
+          <div class="reading-head">
+            <h3>TEXTO 1 · «La carta olvidada»</h3>
+            <button class="btn-tts" data-target="main-texto1">🔊 Escuchar</button>
+          </div>
+          <div id="main-texto1" class="reading-text">
+            <p>Aquella tarde, Laura llegó a casa más temprano de lo habitual. Había empezado a llover y las calles estaban casi vacías. Dejó la mochila junto a la puerta y se acercó a la ventana para observar cómo las gotas resbalaban por el cristal.</p>
+            <p>Mientras buscaba un libro en la estantería, encontró una pequeña caja de madera que no recordaba haber visto antes. La abrió con curiosidad y descubrió varias fotografías antiguas y un sobre amarillento.</p>
+            <p>En el sobre aparecía escrito su nombre. Reconoció inmediatamente la letra de su abuelo, que había vivido con ella durante muchos años.</p>
+            <p>Se sentó en el sofá y comenzó a leer. La carta hablaba de los paseos que daban juntos, de las tardes de juegos y de todas las cosas que él quería enseñarle.</p>
+            <p>Cuando terminó, Laura sonrió. Afuera seguía lloviendo, pero aquella tarde ya no parecía tan triste. Guardó la carta cuidadosamente y decidió que nunca volvería a olvidarla.</p>
+          </div>
+        </article>
+
+        <article class="card reading-card poem-card">
+          <div class="reading-head">
+            <h3>TEXTO 2 · «La lluvia recuerda»</h3>
+            <button class="btn-tts" data-target="main-texto2">🔊 Escuchar</button>
+          </div>
+          <div id="main-texto2" class="reading-text poem-lines">
+            <p>La lluvia llama a mi ventana,<br>
+            con dedos de cristal,<br>
+            y cada gota me recuerda<br>
+            un tiempo que ya no está.</p>
+            <p>Las tardes junto a tu lado,<br>
+            los juegos en el jardín,<br>
+            tu voz llenando la casa,<br>
+            tu sonrisa junto a mí.</p>
+            <p>El viento guarda tus palabras,<br>
+            las nubes saben de ti,<br>
+            y aunque los días se marchen,<br>
+            siempre vivirás en mí.</p>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- CONTENEDOR DIVIDIDO (TEXTOS FIJOS A LA IZQUIERDA + ACTIVIDADES A LA DERECHA) -->
+    <div id="workspaceLayout" class="workspace-layout hidden">
+      <!-- Columna izquierda fija (sticky) con los textos -->
+      <aside id="sideTextsPane" class="side-texts-pane" aria-label="Textos de consulta">
+        <div class="side-texts-card">
+          <div class="side-tabs">
+            <button type="button" class="side-tab active" data-side-text="both">Ambos</button>
+            <button type="button" class="side-tab" data-side-text="t1">Texto 1 · Cuento</button>
+            <button type="button" class="side-tab" data-side-text="t2">Texto 2 · Poema</button>
+          </div>
+
+          <div class="side-texts-scroll">
+            <article id="side-card-t1" class="reading-card compact-reading" style="display: block;">
+              <div class="reading-head">
+                <h3>TEXTO 1 · «La carta olvidada»</h3>
+                <button class="btn-tts" data-target="side-texto1-body">🔊 Escuchar</button>
+              </div>
+              <div id="side-texto1-body" class="reading-text">
+                <p>Aquella tarde, Laura llegó a casa más temprano de lo habitual. Había empezado a llover y las calles estaban casi vacías. Dejó la mochila junto a la puerta y se acercó a la ventana para observar cómo las gotas resbalaban por el cristal.</p>
+                <p>Mientras buscaba un libro en la estantería, encontró una pequeña caja de madera que no recordaba haber visto antes. La abrió con curiosidad y descubrió varias fotografías antiguas y un sobre amarillento.</p>
+                <p>En el sobre aparecía escrito su nombre. Reconoció inmediatamente la letra de su abuelo, que había vivido con ella durante muchos años.</p>
+                <p>Se sentó en el sofá y comenzó a leer. La carta hablaba de los paseos que daban juntos, de las tardes de juegos y de todas las cosas que él quería enseñarle.</p>
+                <p>Cuando terminó, Laura sonrió. Afuera seguía lloviendo, pero aquella tarde ya no parecía tan triste. Guardó la carta cuidadosamente y decidió que nunca volvería a olvidarla.</p>
+              </div>
+            </article>
+
+            <article id="side-card-t2" class="reading-card poem-card compact-reading" style="display: block;">
+              <div class="reading-head">
+                <h3>TEXTO 2 · «La lluvia recuerda»</h3>
+                <button class="btn-tts" data-target="side-texto2-body">🔊 Escuchar</button>
+              </div>
+              <div id="side-texto2-body" class="reading-text poem-lines">
+                <p>La lluvia llama a mi ventana,<br>
+                con dedos de cristal,<br>
+                y cada gota me recuerda<br>
+                un tiempo que ya no está.</p>
+                <p>Las tardes junto a tu lado,<br>
+                los juegos en el jardín,<br>
+                tu voz llenando la casa,<br>
+                tu sonrisa junto a mí.</p>
+                <p>El viento guarda tus palabras,<br>
+                las nubes saben de ti,<br>
+                y aunque los días se marchen,<br>
+                siempre vivirás en mí.</p>
+              </div>
+            </article>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Columna derecha con las actividades -->
+      <div class="activities-pane">
+        <!-- PASO 1: ACTIVIDAD 1 -->
+        <section class="step-panel" id="step-1">
+          <div class="card">
+            <div class="section-header">
+              <h2>ACTIVIDAD 1 · Comprendemos los textos</h2>
+              <p>Lee el texto de la izquierda y toca la opción correcta para cada pregunta (solo tienes un intento por pregunta).</p>
+            </div>
+            <div id="act1-container" class="questions-list"><div class="q-item"><p class="q-title">1. ¿Quién es la protagonista del texto narrativo «La carta olvidada»?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Laura, una joven que regresa pronto a casa</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>El abuelo, que escribe una carta desde lejos</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Una amiga que deja una caja en la estantería</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">2. ¿Dónde sucede la historia?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>En las calles vacías del barrio mientras llueve</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>En la casa de Laura (junto a la ventana, la estantería y el sofá)</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>En una antigua biblioteca donde guarda libros</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">3. ¿Qué encuentra Laura dentro de la caja de madera?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Un libro antiguo de cuentos y un reloj de bolsillo</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Fotografías antiguas y un sobre amarillento con una carta</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Un cuaderno de recuerdos y unas llaves oxidadas</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">4. ¿De quién es la carta?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>De su hermano mayor, que se mudó hace años</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>De su padre, que quería darle una sorpresa</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>De su abuelo, que había vivido con ella muchos años</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">5. ¿Qué sentimientos transmite el poema «La lluvia recuerda»?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Tristeza profunda y miedo ante la llegada del invierno</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Nostalgia por el pasado, cariño y recuerdo hacia alguien querido</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Alegría y entusiasmo por los juegos que van a empezar pronto</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">6. ¿A quién crees que se dirige la voz del poema?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>A una persona muy querida a la que echa de menos</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>A un amigo del jardín con el que juega cada tarde</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>A la propia lluvia que golpea en el cristal de su ventana</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">7. ¿Qué tienen en común los dos textos?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Ambos están protagonizados por una niña llamada Laura en su salón</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Ambos tratan sobre una tarde de lluvia y el recuerdo de alguien querido</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Ambos cuentan exactamente la misma historia usando las mismas palabras</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">8. ¿Qué diferencia principal encuentras entre ellos?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>El primero narra hechos en prosa y el segundo expresa emociones en verso</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>El primero ocurre durante una tormenta y el segundo en un día soleado</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>El primero transmite nostalgia y el segundo cuenta una noticia real</span></button></div><div class="feedback-msg"></div></div></div>
+          </div>
+        </section>
+
+        <!-- PASO 2: ACTIVIDAD 2 -->
+        <section class="step-panel" id="step-2">
+          <div class="card">
+            <div class="section-header">
+              <h2>ACTIVIDAD 2 · ¿Narración o poema?</h2>
+              <p>Toca el botón correspondiente para indicar si cada afirmación pertenece al <strong>Texto Narrativo (N)</strong>, al <strong>Poema (P)</strong> o a <strong>Ambos (A)</strong>.</p>
+            </div>
+            <div id="act2-container" class="classify-list"><div class="classify-row"><div class="classify-statement">1. Está organizado en versos.</div><div class="npa-group"><button type="button" class="npa-btn">N · Narrativo</button><button type="button" class="npa-btn">P · Poema</button><button type="button" class="npa-btn">A · Ambos</button></div></div><div class="classify-row"><div class="classify-statement">2. Tiene personajes.</div><div class="npa-group"><button type="button" class="npa-btn">N · Narrativo</button><button type="button" class="npa-btn">P · Poema</button><button type="button" class="npa-btn">A · Ambos</button></div></div><div class="classify-row"><div class="classify-statement">3. Expresa sentimientos.</div><div class="npa-group"><button type="button" class="npa-btn">N · Narrativo</button><button type="button" class="npa-btn">P · Poema</button><button type="button" class="npa-btn">A · Ambos</button></div></div><div class="classify-row"><div class="classify-statement">4. Presenta acontecimientos.</div><div class="npa-group"><button type="button" class="npa-btn">N · Narrativo</button><button type="button" class="npa-btn">P · Poema</button><button type="button" class="npa-btn">A · Ambos</button></div></div><div class="classify-row"><div class="classify-statement">5. Tiene un narrador.</div><div class="npa-group"><button type="button" class="npa-btn">N · Narrativo</button><button type="button" class="npa-btn">P · Poema</button><button type="button" class="npa-btn">A · Ambos</button></div></div><div class="classify-row"><div class="classify-statement">6. Utiliza un lenguaje expresivo.</div><div class="npa-group"><button type="button" class="npa-btn">N · Narrativo</button><button type="button" class="npa-btn">P · Poema</button><button type="button" class="npa-btn">A · Ambos</button></div></div><div class="classify-row"><div class="classify-statement">7. Puede transmitir emociones.</div><div class="npa-group"><button type="button" class="npa-btn">N · Narrativo</button><button type="button" class="npa-btn">P · Poema</button><button type="button" class="npa-btn">A · Ambos</button></div></div><div class="classify-row"><div class="classify-statement">8. Se organiza en planteamiento, nudo y desenlace.</div><div class="npa-group"><button type="button" class="npa-btn">N · Narrativo</button><button type="button" class="npa-btn">P · Poema</button><button type="button" class="npa-btn">A · Ambos</button></div></div><div class="classify-row"><div class="classify-statement">9. Puede utilizar comparaciones y metáforas.</div><div class="npa-group"><button type="button" class="npa-btn">N · Narrativo</button><button type="button" class="npa-btn">P · Poema</button><button type="button" class="npa-btn">A · Ambos</button></div></div><div class="classify-row"><div class="classify-statement">10. Tiene una voz que transmite lo que sucede o siente.</div><div class="npa-group"><button type="button" class="npa-btn">N · Narrativo</button><button type="button" class="npa-btn">P · Poema</button><button type="button" class="npa-btn">A · Ambos</button></div></div></div>
+          </div>
+        </section>
+
+        <!-- PASO 3: ACTIVIDAD 3 -->
+        <section class="step-panel" id="step-3">
+          <div class="card">
+            <div class="section-header">
+              <h2>ACTIVIDAD 3 · Investigamos la estructura</h2>
+              <p>Fíjate en los textos de la izquierda y completa las dos partes tocando la respuesta adecuada.</p>
+            </div>
+            <h3 class="sub-heading">A. Estructura del texto narrativo («La carta olvidada»)</h3>
+            <div id="act3a-container" class="questions-list"><div class="q-item"><p class="q-title">Planteamiento (Inicio): ¿Qué función cumple el comienzo de «La carta olvidada»?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Presenta a Laura en su casa durante una tarde lluviosa, creando el ambiente inicial.</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Muestra el momento en que Laura busca un libro y descubre una caja misteriosa.</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Expone el recuerdo principal de los paseos y juegos que compartía con su abuelo.</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">Nudo (Desarrollo): ¿Cuál es el núcleo de acontecimientos que hace avanzar la historia?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Laura regresa temprano de la calle, deja su mochila y observa las gotas en el cristal.</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Laura encuentra una caja de madera en la estantería, abre un sobre antiguo y lee la carta.</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Laura comprende el valor de los recuerdos familiares y decide guardar el sobre con cuidado.</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">Desenlace (Final): ¿Cómo se resuelve la situación al terminar el relato?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Laura siente nostalgia al reconocer la caligrafía de su abuelo y se sienta en el sofá.</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Laura cambia su estado de ánimo, sonríe y guarda la carta para conservar siempre ese recuerdo.</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Laura abre la caja con curiosidad y descubre varias fotografías antiguas junto al sobre.</span></button></div><div class="feedback-msg"></div></div></div>
+
+            <h3 class="sub-heading" style="margin-top:2rem;">B. Estructura del poema («La lluvia recuerda»)</h3>
+            <div id="act3b-container" class="questions-list"><div class="q-item"><p class="q-title">1. ¿Cuántos versos tiene el poema «La lluvia recuerda»?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Tiene 8 versos repartidos en dos bloques</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Tiene 10 versos de distinta medida</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Tiene 12 versos en total</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">2. ¿Cuántas estrofas tiene el poema?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Está formado por 2 estrofas largas</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Está formado por 3 estrofas de cuatro versos</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Está formado por 4 estrofas de tres versos</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">3. ¿Cómo se llama cada línea del poema?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Se denomina párrafo poético</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Se denomina verso</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Se denomina estrofa</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">4. ¿Cómo se llama el conjunto de versos?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Se llama estrofa</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Se llama episodio</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Se llama desenlace</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">5. ¿Todos los poemas tienen que rimar?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Sí, porque sin rima final un texto se convierte automáticamente en prosa.</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>No, existen poemas sin rima (versos libres) que conservan el ritmo poético.</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Sí, al menos deben rimar todos los versos pares e impares entre sí.</span></button></div><div class="feedback-msg"></div></div></div>
+          </div>
+        </section>
+
+        <!-- PASO 4: ACTIVIDAD 4 -->
+        <section class="step-panel" id="step-4">
+          <div class="card">
+            <div class="section-header">
+              <h2>ACTIVIDAD 4 · Descubrimos quién habla</h2>
+              <p>Lee cada fragmento y elige quién cuenta la historia o expresa los sentimientos.</p>
+            </div>
+            <div id="act4-container" class="questions-list"><div class="q-item"><div class="q-quote">A. «Llegué a casa y encontré una caja debajo de la cama».</div><p class="q-title">• ¿En qué persona está narrado y quién cuenta los hechos?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>En primera persona (yo): narra el propio protagonista que vive los hechos.</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>En tercera persona (él): narra un observador externo que no participa.</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>En segunda persona (tú): el autor dialoga con un personaje del cuento.</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><div class="q-quote">B. «La luna me susurra secretos y yo le cuento mis sueños».</div><p class="q-title">• ¿Quién expresa los sentimientos y cómo se llama la voz que habla en un poema?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Un narrador omnisciente que cuenta la historia desde fuera.</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>El yo poético, que es la voz interna que expresa emociones en el poema.</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Un personaje secundario llamado Luna que dialoga con el lector.</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><div class="q-quote">C. «Marcos caminaba por el bosque cuando escuchó un ruido».</div><p class="q-title">• ¿En qué persona está narrado y participa en la historia?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>En primera persona; el narrador es Marcos y participa directamente.</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>En tercera persona; es un narrador externo que cuenta lo que le ocurre a Marcos.</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>En tercera persona; el narrador es un amigo que camina junto a Marcos.</span></button></div><div class="feedback-msg"></div></div></div>
+          </div>
+        </section>
+
+        <!-- PASO 5: ACTIVIDAD 5 -->
+        <section class="step-panel" id="step-5">
+          <div class="card">
+            <div class="section-header">
+              <h2>ACTIVIDAD 5 · El lenguaje de los poemas</h2>
+              <div class="tip-box">
+                <p><strong>💡 Recuerda:</strong></p>
+                <ul>
+                  <li><strong>Comparación:</strong> relaciona dos elementos usando palabras como <em>«como»</em>.</li>
+                  <li><strong>Metáfora:</strong> identifica un elemento con otro directamente (sin usar «como»).</li>
+                  <li><strong>Personificación:</strong> da cualidades o acciones humanas a animales, objetos o elementos de la naturaleza.</li>
+                </ul>
+              </div>
+            </div>
+            <div id="act5-container" class="questions-list"><div class="q-item"><p class="q-title">1. «Tus ojos brillan como estrellas».</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Comparación</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Metáfora</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Personificación</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">2. «El viento susurra entre los árboles».</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Comparación</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Metáfora</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Personificación</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">3. «Tu sonrisa es un rayo de sol».</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Comparación</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Metáfora</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Personificación</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">4. «Las nubes lloran sobre la ciudad».</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Comparación</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Metáfora</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Personificación</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">5. «Sus manos eran dos flores».</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Comparación</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Metáfora</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Personificación</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">6. «Corría rápido como un caballo».</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Comparación</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Metáfora</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Personificación</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">7. Reflexión: ¿Por qué crees que los poetas utilizan estos recursos en sus poemas?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Para embellecer el lenguaje, sugerir imágenes y transmitir emociones con intensidad.</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Para alargar los versos y conseguir que todas las estrofas tengan la misma medida.</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Para ocultar el significado del texto y evitar que el lector comprenda el tema.</span></button></div><div class="feedback-msg"></div></div></div>
+          </div>
+        </section>
+
+        <!-- PASO 6: ACTIVIDAD 6 -->
+        <section class="step-panel" id="step-6">
+          <div class="card">
+            <div class="section-header">
+              <h2>ACTIVIDAD 6 · Clasificamos textos desconocidos</h2>
+              <p>Aquí tienes dos textos nuevos (los textos principales se ocultan automáticamente para no liarte). Léelos y responde tocando las opciones correctas.</p>
+            </div>
+            <div class="grid-2" style="margin-bottom: 1.5rem;">
+              <div class="reading-card">
+                <div class="reading-head">
+                  <h3>Texto A</h3>
+                  <button class="btn-tts" data-target="act6-textA">🔊 Escuchar</button>
+                </div>
+                <p id="act6-textA" class="reading-text">«Pedro salió de casa temprano. Había quedado con su amigo para jugar al fútbol. Cuando llegó al parque, descubrió que había olvidado el balón. Regresó rápidamente a casa para recogerlo».</p>
+              </div>
+              <div class="reading-card poem-card">
+                <div class="reading-head">
+                  <h3>Texto B</h3>
+                  <button class="btn-tts" data-target="act6-textB">🔊 Escuchar</button>
+                </div>
+                <p id="act6-textB" class="reading-text poem-lines">«El sol despierta despacio,<br>pintando de oro el jardín.<br>Los pájaros cantan alegres,<br>anunciando un nuevo abril».</p>
+              </div>
+            </div>
+            <div id="act6-container" class="questions-list"><div class="q-item"><p class="q-title">1. ¿Cuál es narrativo y cuál es poético?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>El Texto A es poético y el Texto B es narrativo.</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>El Texto A es narrativo y el Texto B es poético.</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Ambos textos son narrativos porque cuentan acciones.</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">2. ¿Qué intención tiene cada uno?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Texto A: describir cómo es un parque por la mañana. Texto B: explicar por qué cantan los pájaros en abril.</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Texto A: dar normas sobre el fútbol. Texto B: narrar la historia de un jardinero que pinta flores.</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Texto A: relatar unos hechos que le ocurren a Pedro. Texto B: expresar emociones y belleza sobre el amanecer.</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">3. ¿Qué finalidad puede tener cada texto?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Texto A: entretener contando una breve historia. Texto B: emocionar y hacer disfrutar con el ritmo y las imágenes.</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Texto A: informar de una noticia deportiva actual. Texto B: enseñar las estaciones del año en un manual.</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Texto A: convencer al lector para que haga deporte. Texto B: advertir de los cambios de tiempo en primavera.</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">4. ¿Qué tipo de lenguaje utiliza cada uno?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Texto A: lenguaje figurado lleno de metáforas y comparaciones. Texto B: lenguaje técnico y objetivo sin recursos literarios.</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Texto A: lenguaje claro y narrativo centrado en las acciones. Texto B: lenguaje expresivo y figurado con personificaciones.</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Texto A: lenguaje en verso con rima consonante. Texto B: lenguaje coloquial propio de una conversación.</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">5. ¿Cómo está organizado cada texto?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Texto A: en 4 versos sin rima. Texto B: en un párrafo narrativo con inicio, desarrollo y final.</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Texto A: en dos estrofas paralelas. Texto B: en un diálogo entre el sol y los pájaros.</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Texto A: en prosa (párrafo con planteamiento, nudo y desenlace). Texto B: en 4 versos agrupados en 1 estrofa.</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">6. ¿Quién cuenta o habla en cada uno?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Texto A: Pedro en primera persona. Texto B: un narrador omnisciente.</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Texto A: un narrador en tercera persona. Texto B: el yo poético.</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Texto A: un amigo de Pedro. Texto B: los pájaros del jardín.</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">7. Selecciona la pareja correcta con dos características de cada texto:</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Texto A: tiene estrofas y rima asonante. Texto B: tiene planteamiento, nudo y desenlace.</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Texto A: expresa sentimientos íntimos en verso. Texto B: cuenta una historia con tiempo y lugar definidos.</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Texto A: tiene un personaje (Pedro) y acciones en prosa. Texto B: tiene versos con rima y personificación.</span></button></div><div class="feedback-msg"></div></div></div>
+          </div>
+        </section>
+
+        <!-- PASO 7: ACTIVIDAD FINAL -->
+        <section class="step-panel" id="step-7">
+          <div class="card">
+            <div class="section-header">
+              <h2>🏆 ACTIVIDAD FINAL · ¿Ya sé diferenciarlos?</h2>
+              <p>Demuestra todo lo que has aprendido analizando estos dos textos finales.</p>
+            </div>
+
+            <h3 class="sub-heading">Parte A · Texto 1 de evaluación</h3>
+            <div class="reading-card" style="margin-bottom: 1rem;">
+              <div class="reading-head">
+                <h3>Texto 1 de evaluación</h3>
+                <button class="btn-tts" data-target="final-text1">🔊 Escuchar</button>
+              </div>
+              <p id="final-text1" class="reading-text">«El pequeño barco navegaba lentamente por el mar. Las olas golpeaban suavemente sus costados y el capitán miraba el horizonte. De pronto, una nube oscura apareció en el cielo».</p>
+            </div>
+            <div id="actFinalA-container" class="questions-list"><div class="q-item"><p class="q-title">1. ¿Qué tipo de texto es el Texto 1 de evaluación?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Es un texto poético escrito en verso</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Es un texto narrativo escrito en prosa</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Es un texto expositivo sobre navegación</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">2. ¿Cuál es su intención?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Expresar sentimientos de soledad y melancolía en verso.</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Describir las partes técnicas de un barco antiguo.</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Contar acontecimientos que ocurren en un barco en el mar.</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">3. ¿Qué finalidad puede tener?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Entretener al lector con el comienzo de una historia de aventuras.</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Informar de una previsión meteorológica en alta mar.</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Conmover al lector mediante el ritmo y la rima de sus versos.</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">4. ¿Qué tipo de lenguaje utiliza?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Lenguaje poético en verso con rima consonante.</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Lenguaje narrativo y descriptivo en prosa.</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Lenguaje científico y técnico sobre el océano.</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">5. ¿Cómo sería su estructura completa?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Versos y estrofas encadenadas.</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Introducción, desarrollo teórico y conclusión.</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Planteamiento, nudo y desenlace.</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">6. ¿Quién cuenta los hechos?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>El propio capitán narrando en primera persona.</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Un narrador en tercera persona que observa desde fuera.</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>El yo poético expresando sus emociones ante el mar.</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">7. Elige el grupo con tres características que permiten identificarlo:</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Tiene 8 versos medidos, 2 estrofas y rima en los versos pares.</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Carece de personajes y acciones, centrándose solo en emociones íntimas.</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Tiene personajes (el capitán), acciones en un espacio (el mar) y está en prosa.</span></button></div><div class="feedback-msg"></div></div></div>
+
+            <h3 class="sub-heading" style="margin-top: 2rem;">Parte B · Texto 2 de evaluación</h3>
+            <div class="reading-card poem-card" style="margin-bottom: 1rem;">
+              <div class="reading-head">
+                <h3>Texto 2 de evaluación</h3>
+                <button class="btn-tts" data-target="final-text2">🔊 Escuchar</button>
+              </div>
+              <p id="final-text2" class="reading-text poem-lines">El mar abraza la orilla<br>con su espuma de cristal,<br>y las gaviotas dibujan<br>sueños blancos al volar.<br>Mi corazón guarda el eco<br>de la brisa sobre el mar,<br>y aunque se oculte la tarde,<br>su luz nunca morirá.</p>
+            </div>
+            <div id="actFinalB-container" class="questions-list"><div class="q-item"><p class="q-title">1. ¿Qué tipo de texto es el Texto 2 de evaluación?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Es un texto narrativo sobre un viaje en barco</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Es un texto poético organizado en versos</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Es una descripción científica de la costa</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">2. ¿Cuál es su intención y qué sentimientos transmite?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Contar una aventura marítima llena de acción y peligro.</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Explicar cómo vuelan las gaviotas al caer la tarde.</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Expresar sentimientos de calma, admiración y nostalgia ante el mar.</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">3. ¿Qué tipo de lenguaje utiliza y qué recurso aparece en «El mar abraza la orilla»?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Lenguaje objetivo y directo; «El mar abraza la orilla» es una comparación.</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Lenguaje expresivo y figurado; «El mar abraza la orilla» es una personificación.</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Lenguaje narrativo en prosa; «El mar abraza la orilla» es una descripción real.</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">4. ¿Cómo está organizado (estructura)?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>En 4 versos organizados en 1 estrofa.</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>En un párrafo con planteamiento, nudo y desenlace.</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>En 8 versos organizados en 2 estrofas.</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">5. ¿Quién habla en este texto?</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>El capitán del barco en tercera persona.</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>El yo poético («Mi corazón guarda el eco...»).</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Un narrador externo que cuenta una historia.</span></button></div><div class="feedback-msg"></div></div><div class="q-item"><p class="q-title">6. Elige las tres características que lo diferencian del Texto 1:</p><div class="options-grid"><button type="button" class="opt-btn"><span class="opt-letter">A</span><span>Tiene más personajes que el Texto 1, está escrito en prosa y relata un viaje largo.</span></button><button type="button" class="opt-btn"><span class="opt-letter">B</span><span>Presenta acciones en orden cronológico, tiene un narrador externo y carece de figuras literarias.</span></button><button type="button" class="opt-btn"><span class="opt-letter">C</span><span>Está en verso con ritmo y rima, usa recursos literarios y no tiene planteamiento, nudo y desenlace.</span></button></div><div class="feedback-msg"></div></div></div>
+
+            <!-- Resumen de resultados y entrega -->
+            <div class="summary-card" id="summaryBox">
+              <h3>📊 Resumen de tus resultados</h3>
+              <p id="scoreSummary">Has respondido <strong>0 de 56</strong> cuestiones.<br>
+          Aciertos actuales: <strong>0 / 56</strong> (Nota orientativa: <strong>0.0 / 10</strong>).</p>
+              <div class="summary-actions">
+                <button id="btnCheckAll" class="btn-primary">✅ Comprobar y ver nota final</button>
+                <button id="btnDownloadReport" class="btn-success">📥 Descargar hoja de resultados (.txt)</button>
+                <button id="btnPrint" class="btn-secondary">🖨️ Guardar en PDF / Imprimir</button>
+                <button id="btnReset" class="btn-danger">🔄 Reiniciar todo</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <!-- Navegación inferior grande -->
+    <div class="bottom-nav">
+      <button id="btnPrev" class="btn-nav" disabled="">⬅️ Anterior</button>
+      <span id="stepIndicator">Paso 1 de 8</span>
+      <button id="btnNext" class="btn-nav btn-primary">Siguiente ➡️</button>
+    </div>
+  </main>
+
+  <script>
+    const ACTIVITIES_DATA = {
+      act1: [
+        {
+          id: "a1_1",
+          q: "1. ¿Quién es la protagonista del texto narrativo «La carta olvidada»?",
+          options: [
+            "Laura, una joven que regresa pronto a casa",
+            "El abuelo, que escribe una carta desde lejos",
+            "Una amiga que deja una caja en la estantería"
+          ],
+          correct: [0],
+          feedbackOk: "¡Muy bien! Laura es quien protagoniza toda la escena en casa.",
+          feedbackErr: "Fíjate en quién realiza todas las acciones desde el principio: «Aquella tarde, Laura llegó a casa...»."
+        },
+        {
+          id: "a1_2",
+          q: "2. ¿Dónde sucede la historia?",
+          options: [
+            "En las calles vacías del barrio mientras llueve",
+            "En la casa de Laura (junto a la ventana, la estantería y el sofá)",
+            "En una antigua biblioteca donde guarda libros"
+          ],
+          correct: [1],
+          feedbackOk: "¡Correcto! Toda la acción transcurre en distintas zonas de su casa.",
+          feedbackErr: "Aunque se mencionan las calles al inicio, Laura entra enseguida en su casa y allí ocurre todo."
+        },
+        {
+          id: "a1_3",
+          q: "3. ¿Qué encuentra Laura dentro de la caja de madera?",
+          options: [
+            "Un libro antiguo de cuentos y un reloj de bolsillo",
+            "Fotografías antiguas y un sobre amarillento con una carta",
+            "Un cuaderno de recuerdos y unas llaves oxidadas"
+          ],
+          correct: [1],
+          feedbackOk: "¡Exacto! Dentro había fotografías antiguas y un sobre amarillento con su nombre.",
+          feedbackErr: "Relee el segundo párrafo: «descubrió varias fotografías antiguas y un sobre amarillento»."
+        },
+        {
+          id: "a1_4",
+          q: "4. ¿De quién es la carta?",
+          options: [
+            "De su hermano mayor, que se mudó hace años",
+            "De su padre, que quería darle una sorpresa",
+            "De su abuelo, que había vivido con ella muchos años"
+          ],
+          correct: [2],
+          feedbackOk: "¡Así es! Reconoció al instante la caligrafía de su abuelo.",
+          feedbackErr: "Fíjate en el tercer párrafo: «Reconoció inmediatamente la letra de su abuelo»."
+        },
+        {
+          id: "a1_5",
+          q: "5. ¿Qué sentimientos transmite el poema «La lluvia recuerda»?",
+          options: [
+            "Tristeza profunda y miedo ante la llegada del invierno",
+            "Nostalgia por el pasado, cariño y recuerdo hacia alguien querido",
+            "Alegría y entusiasmo por los juegos que van a empezar pronto"
+          ],
+          correct: [1],
+          feedbackOk: "¡Genial! Combina la nostalgia por el tiempo que ya no está con un profundo cariño.",
+          feedbackErr: "Observa versos como «un tiempo que ya no está» y «siempre vivirás en mí»."
+        },
+        {
+          id: "a1_6",
+          q: "6. ¿A quién crees que se dirige la voz del poema?",
+          options: [
+            "A una persona muy querida a la que echa de menos",
+            "A un amigo del jardín con el que juega cada tarde",
+            "A la propia lluvia que golpea en el cristal de su ventana"
+          ],
+          correct: [0],
+          feedbackOk: "¡Muy bien! Se dirige a ese ser querido cuya voz y sonrisa recuerda.",
+          feedbackErr: "El poema habla a alguien de tú («tu voz», «tu sonrisa», «siempre vivirás en mí»)."
+        },
+        {
+          id: "a1_7",
+          q: "7. ¿Qué tienen en común los dos textos?",
+          options: [
+            "Ambos están protagonizados por una niña llamada Laura en su salón",
+            "Ambos tratan sobre una tarde de lluvia y el recuerdo de alguien querido",
+            "Ambos cuentan exactamente la misma historia usando las mismas palabras"
+          ],
+          correct: [1],
+          feedbackOk: "¡Perfecto! Comparten el mismo tema central: la lluvia y el recuerdo afectuoso.",
+          feedbackErr: "En el poema no se menciona a Laura ni una caja; lo que comparten es la lluvia y el recuerdo."
+        },
+        {
+          id: "a1_8",
+          q: "8. ¿Qué diferencia principal encuentras entre ellos?",
+          options: [
+            "El primero narra hechos en prosa y el segundo expresa emociones en verso",
+            "El primero ocurre durante una tormenta y el segundo en un día soleado",
+            "El primero transmite nostalgia y el segundo cuenta una noticia real"
+          ],
+          correct: [0],
+          feedbackOk: "¡Excelente! Esa es la diferencia clave entre narración (prosa y hechos) y poesía (verso y sentimientos).",
+          feedbackErr: "Fíjate en la forma y el propósito: uno relata una historia con inicio, nudo y final; el otro expresa sentimientos en versos."
+        }
+      ],
+
+      act2: [
+        { id: "a2_1", text: "1. Está organizado en versos.", correct: "P" },
+        { id: "a2_2", text: "2. Tiene personajes.", correct: "N" },
+        { id: "a2_3", text: "3. Expresa sentimientos.", correct: "A" },
+        { id: "a2_4", text: "4. Presenta acontecimientos.", correct: "N" },
+        { id: "a2_5", text: "5. Tiene un narrador.", correct: "N" },
+        { id: "a2_6", text: "6. Utiliza un lenguaje expresivo.", correct: "A" },
+        { id: "a2_7", text: "7. Puede transmitir emociones.", correct: "A" },
+        { id: "a2_8", text: "8. Se organiza en planteamiento, nudo y desenlace.", correct: "N" },
+        { id: "a2_9", text: "9. Puede utilizar comparaciones y metáforas.", correct: "A" },
+        { id: "a2_10", text: "10. Tiene una voz que transmite lo que sucede o siente.", correct: "A" }
+      ],
+
+      act3a: [
+        {
+          id: "a3a_1",
+          q: "Planteamiento (Inicio): ¿Qué función cumple el comienzo de «La carta olvidada»?",
+          options: [
+            "Presenta a Laura en su casa durante una tarde lluviosa, creando el ambiente inicial.",
+            "Muestra el momento en que Laura busca un libro y descubre una caja misteriosa.",
+            "Expone el recuerdo principal de los paseos y juegos que compartía con su abuelo."
+          ],
+          correct: [0],
+          feedbackOk: "¡Correcto! En el planteamiento conocemos a la protagonista, el espacio (su casa) y el momento (tarde de lluvia).",
+          feedbackErr: "Fíjate bien: la aparición de la caja y la lectura de la carta ya forman parte del desarrollo (nudo) de la historia."
+        },
+        {
+          id: "a3a_2",
+          q: "Nudo (Desarrollo): ¿Cuál es el núcleo de acontecimientos que hace avanzar la historia?",
+          options: [
+            "Laura regresa temprano de la calle, deja su mochila y observa las gotas en el cristal.",
+            "Laura encuentra una caja de madera en la estantería, abre un sobre antiguo y lee la carta.",
+            "Laura comprende el valor de los recuerdos familiares y decide guardar el sobre con cuidado."
+          ],
+          correct: [1],
+          feedbackOk: "¡Muy bien! El hallazgo de la caja y la lectura de la carta forman la acción central del relato.",
+          feedbackErr: "La primera opción corresponde al planteamiento y la tercera al cierre; busca la acción central."
+        },
+        {
+          id: "a3a_3",
+          q: "Desenlace (Final): ¿Cómo se resuelve la situación al terminar el relato?",
+          options: [
+            "Laura siente nostalgia al reconocer la caligrafía de su abuelo y se sienta en el sofá.",
+            "Laura cambia su estado de ánimo, sonríe y guarda la carta para conservar siempre ese recuerdo.",
+            "Laura abre la caja con curiosidad y descubre varias fotografías antiguas junto al sobre."
+          ],
+          correct: [1],
+          feedbackOk: "¡Exacto! En el desenlace la tarde deja de parecerle triste y decide conservar la carta para siempre.",
+          feedbackErr: "Reconocer la letra y abrir la caja ocurren antes de leer la carta; fíjate en el último párrafo."
+        }
+      ],
+
+      act3b: [
+        {
+          id: "a3b_1",
+          q: "1. ¿Cuántos versos tiene el poema «La lluvia recuerda»?",
+          options: [
+            "Tiene 8 versos repartidos en dos bloques",
+            "Tiene 10 versos de distinta medida",
+            "Tiene 12 versos en total"
+          ],
+          correct: [2],
+          feedbackOk: "¡Correcto! Hay 12 líneas o versos en total.",
+          feedbackErr: "Cuenta cada línea del poema: 4 líneas en cada bloque × 3 bloques = 12 versos."
+        },
+        {
+          id: "a3b_2",
+          q: "2. ¿Cuántas estrofas tiene el poema?",
+          options: [
+            "Está formado por 2 estrofas largas",
+            "Está formado por 3 estrofas de cuatro versos",
+            "Está formado por 4 estrofas de tres versos"
+          ],
+          correct: [1],
+          feedbackOk: "¡Muy bien! Son 3 estrofas de 4 versos cada una.",
+          feedbackErr: "Fíjate en los bloques separados por un espacio en blanco: son 3 estrofas."
+        },
+        {
+          id: "a3b_3",
+          q: "3. ¿Cómo se llama cada línea del poema?",
+          options: [
+            "Se denomina párrafo poético",
+            "Se denomina verso",
+            "Se denomina estrofa"
+          ],
+          correct: [1],
+          feedbackOk: "¡Así es! Cada línea independiente de un poema recibe el nombre de verso.",
+          feedbackErr: "Los párrafos pertenecen a la prosa; en poesía cada línea es un verso."
+        },
+        {
+          id: "a3b_4",
+          q: "4. ¿Cómo se llama el conjunto de versos?",
+          options: [
+            "Se llama estrofa",
+            "Se llama episodio",
+            "Se llama desenlace"
+          ],
+          correct: [0],
+          feedbackOk: "¡Genial! La agrupación de varios versos forma una estrofa.",
+          feedbackErr: "El conjunto de versos separado por espacios en blanco es una estrofa."
+        },
+        {
+          id: "a3b_5",
+          q: "5. ¿Todos los poemas tienen que rimar?",
+          options: [
+            "Sí, porque sin rima final un texto se convierte automáticamente en prosa.",
+            "No, existen poemas sin rima (versos libres) que conservan el ritmo poético.",
+            "Sí, al menos deben rimar todos los versos pares e impares entre sí."
+          ],
+          correct: [1],
+          feedbackOk: "¡Muy bien! El verso libre demuestra que la poesía no exige rima obligatoria.",
+          feedbackErr: "Muchos poemas no tienen rima y siguen siendo poesía por su ritmo e imágenes."
+        }
+      ],
+
+      act4: [
+        {
+          id: "a4_1",
+          quote: "A. «Llegué a casa y encontré una caja debajo de la cama».",
+          q: "• ¿En qué persona está narrado y quién cuenta los hechos?",
+          options: [
+            "En primera persona (yo): narra el propio protagonista que vive los hechos.",
+            "En tercera persona (él): narra un observador externo que no participa.",
+            "En segunda persona (tú): el autor dialoga con un personaje del cuento."
+          ],
+          correct: [0],
+          feedbackOk: "¡Correcto! Los verbos «llegué» y «encontré» indican un narrador protagonista en 1.ª persona.",
+          feedbackErr: "Fíjate en las formas verbales «llegué» y «encontré»: corresponden a «yo» (1.ª persona)."
+        },
+        {
+          id: "a4_2",
+          quote: "B. «La luna me susurra secretos y yo le cuento mis sueños».",
+          q: "• ¿Quién expresa los sentimientos y cómo se llama la voz que habla en un poema?",
+          options: [
+            "Un narrador omnisciente que cuenta la historia desde fuera.",
+            "El yo poético, que es la voz interna que expresa emociones en el poema.",
+            "Un personaje secundario llamado Luna que dialoga con el lector."
+          ],
+          correct: [1],
+          feedbackOk: "¡Excelente! En el género lírico la voz que transmite sentimientos se denomina yo poético.",
+          feedbackErr: "En los poemas no hablamos de narrador, sino de «yo poético»."
+        },
+        {
+          id: "a4_3",
+          quote: "C. «Marcos caminaba por el bosque cuando escuchó un ruido».",
+          q: "• ¿En qué persona está narrado y participa en la historia?",
+          options: [
+            "En primera persona; el narrador es Marcos y participa directamente.",
+            "En tercera persona; es un narrador externo que cuenta lo que le ocurre a Marcos.",
+            "En tercera persona; el narrador es un amigo que camina junto a Marcos."
+          ],
+          correct: [1],
+          feedbackOk: "¡Muy bien! Se emplea la 3.ª persona («caminaba», «escuchó») sin participar en la acción.",
+          feedbackErr: "No aparece ningún «yo» ni «nosotros»: un narrador externo habla de Marcos en 3.ª persona."
+        }
+      ],
+
+      act5: [
+        {
+          id: "a5_1",
+          q: "1. «Tus ojos brillan como estrellas».",
+          options: [
+            "Comparación",
+            "Metáfora",
+            "Personificación"
+          ],
+          correct: [0],
+          feedbackOk: "¡Bien! La palabra «como» establece una comparación explícita entre ojos y estrellas.",
+          feedbackErr: "Observa el nexo «como» que une ambos términos."
+        },
+        {
+          id: "a5_2",
+          q: "2. «El viento susurra entre los árboles».",
+          options: [
+            "Comparación",
+            "Metáfora",
+            "Personificación"
+          ],
+          correct: [2],
+          feedbackOk: "¡Exacto! Susurrar es una acción propia de las personas atribuida al viento.",
+          feedbackErr: "El viento es un elemento natural realizando una acción humana (susurrar)."
+        },
+        {
+          id: "a5_3",
+          q: "3. «Tu sonrisa es un rayo de sol».",
+          options: [
+            "Comparación",
+            "Metáfora",
+            "Personificación"
+          ],
+          correct: [1],
+          feedbackOk: "¡Muy bien! Identifica directamente la sonrisa con un rayo de sol sin palabra comparativa.",
+          feedbackErr: "No dice «como un rayo de sol», sino «es un rayo de sol»: es una metáfora."
+        },
+        {
+          id: "a5_4",
+          q: "4. «Las nubes lloran sobre la ciudad».",
+          options: [
+            "Comparación",
+            "Metáfora",
+            "Personificación"
+          ],
+          correct: [2],
+          feedbackOk: "¡Correcto! Llorar es una acción humana aplicada a las nubes para referirse a la lluvia.",
+          feedbackErr: "Las nubes no lloran; se les atribuye una conducta humana (personificación)."
+        },
+        {
+          id: "a5_5",
+          q: "5. «Sus manos eran dos flores».",
+          options: [
+            "Comparación",
+            "Metáfora",
+            "Personificación"
+          ],
+          correct: [1],
+          feedbackOk: "¡Genial! Identifica las manos con dos flores sin utilizar ningún nexo comparativo.",
+          feedbackErr: "Al no haber «como» ni «parecen», se trata de una identificación directa (metáfora)."
+        },
+        {
+          id: "a5_6",
+          q: "6. «Corría rápido como un caballo».",
+          options: [
+            "Comparación",
+            "Metáfora",
+            "Personificación"
+          ],
+          correct: [0],
+          feedbackOk: "¡Muy bien! Compara la velocidad al correr con la de un caballo usando «como».",
+          feedbackErr: "Fíjate en la palabra «como» que relaciona la carrera con el caballo."
+        },
+        {
+          id: "a5_7",
+          q: "7. Reflexión: ¿Por qué crees que los poetas utilizan estos recursos en sus poemas?",
+          options: [
+            "Para embellecer el lenguaje, sugerir imágenes y transmitir emociones con intensidad.",
+            "Para alargar los versos y conseguir que todas las estrofas tengan la misma medida.",
+            "Para ocultar el significado del texto y evitar que el lector comprenda el tema."
+          ],
+          correct: [0],
+          feedbackOk: "¡Así es! Los recursos literarios aportan expresividad, belleza y fuerza emocional.",
+          feedbackErr: "El objetivo de la poesía es emocionar y crear belleza mediante el lenguaje figurado."
+        }
+      ],
+
+      act6: [
+        {
+          id: "a6_1",
+          q: "1. ¿Cuál es narrativo y cuál es poético?",
+          options: [
+            "El Texto A es poético y el Texto B es narrativo.",
+            "El Texto A es narrativo y el Texto B es poético.",
+            "Ambos textos son narrativos porque cuentan acciones."
+          ],
+          correct: [1],
+          feedbackOk: "¡Correcto! El Texto A relata una anécdota de Pedro y el Texto B es un poema sobre abril.",
+          feedbackErr: "Observa cómo el Texto A narra hechos en prosa y el Texto B expresa sensaciones en verso."
+        },
+        {
+          id: "a6_2",
+          q: "2. ¿Qué intención tiene cada uno?",
+          options: [
+            "Texto A: describir cómo es un parque por la mañana. Texto B: explicar por qué cantan los pájaros en abril.",
+            "Texto A: dar normas sobre el fútbol. Texto B: narrar la historia de un jardinero que pinta flores.",
+            "Texto A: relatar unos hechos que le ocurren a Pedro. Texto B: expresar emociones y belleza sobre el amanecer."
+          ],
+          correct: [2],
+          feedbackOk: "¡Muy bien! Contar acontecimientos frente a transmitir sentimientos.",
+          feedbackErr: "Distingue la finalidad de cada género: narrar sucesos vs. expresar sentimientos."
+        },
+        {
+          id: "a6_3",
+          q: "3. ¿Qué finalidad puede tener cada texto?",
+          options: [
+            "Texto A: entretener contando una breve historia. Texto B: emocionar y hacer disfrutar con el ritmo y las imágenes.",
+            "Texto A: informar de una noticia deportiva actual. Texto B: enseñar las estaciones del año en un manual.",
+            "Texto A: convencer al lector para que haga deporte. Texto B: advertir de los cambios de tiempo en primavera."
+          ],
+          correct: [0],
+          feedbackOk: "¡Exacto! Entretener con un relato y conmover mediante la palabra poética.",
+          feedbackErr: "Ambos son textos literarios: el narrativo busca entretener y el poético emocionar."
+        },
+        {
+          id: "a6_4",
+          q: "4. ¿Qué tipo de lenguaje utiliza cada uno?",
+          options: [
+            "Texto A: lenguaje figurado lleno de metáforas y comparaciones. Texto B: lenguaje técnico y objetivo sin recursos literarios.",
+            "Texto A: lenguaje claro y narrativo centrado en las acciones. Texto B: lenguaje expresivo y figurado con personificaciones.",
+            "Texto A: lenguaje en verso con rima consonante. Texto B: lenguaje coloquial propio de una conversación."
+          ],
+          correct: [1],
+          feedbackOk: "¡Genial! En el Texto B el sol «despierta» y «pinta» el jardín (personificación).",
+          feedbackErr: "Fíjate en «El sol despierta despacio, pintando de oro el jardín»: es lenguaje figurado."
+        },
+        {
+          id: "a6_5",
+          q: "5. ¿Cómo está organizado cada texto?",
+          options: [
+            "Texto A: en 4 versos sin rima. Texto B: en un párrafo narrativo con inicio, desarrollo y final.",
+            "Texto A: en dos estrofas paralelas. Texto B: en un diálogo entre el sol y los pájaros.",
+            "Texto A: en prosa (párrafo con planteamiento, nudo y desenlace). Texto B: en 4 versos agrupados en 1 estrofa."
+          ],
+          correct: [2],
+          feedbackOk: "¡Muy bien! Prosa narrativa frente a estructura en verso y estrofa.",
+          feedbackErr: "Mira la disposición en la página: líneas seguidas (prosa) frente a 4 líneas cortas (versos)."
+        },
+        {
+          id: "a6_6",
+          q: "6. ¿Quién cuenta o habla en cada uno?",
+          options: [
+            "Texto A: Pedro en primera persona. Texto B: un narrador omnisciente.",
+            "Texto A: un narrador en tercera persona. Texto B: el yo poético.",
+            "Texto A: un amigo de Pedro. Texto B: los pájaros del jardín."
+          ],
+          correct: [1],
+          feedbackOk: "¡Correcto! Narrador externo en el A («Pedro salió...») y yo poético en el B.",
+          feedbackErr: "En el Texto A alguien relata lo que hace Pedro (3.ª persona); en el B habla la voz lírica."
+        },
+        {
+          id: "a6_7",
+          q: "7. Selecciona la pareja correcta con dos características de cada texto:",
+          options: [
+            "Texto A: tiene estrofas y rima asonante. Texto B: tiene planteamiento, nudo y desenlace.",
+            "Texto A: expresa sentimientos íntimos en verso. Texto B: cuenta una historia con tiempo y lugar definidos.",
+            "Texto A: tiene un personaje (Pedro) y acciones en prosa. Texto B: tiene versos con rima y personificación."
+          ],
+          correct: [2],
+          feedbackOk: "¡Excelente síntesis de ambos textos!",
+          feedbackErr: "Comprueba qué rasgos pertenecen a la narración (personaje, acciones, prosa) y cuáles al poema (versos, rima, personificación)."
+        }
+      ],
+
+      actFinalA: [
+        {
+          id: "fa_1",
+          q: "1. ¿Qué tipo de texto es el Texto 1 de evaluación?",
+          options: [
+            "Es un texto poético escrito en verso",
+            "Es un texto narrativo escrito en prosa",
+            "Es un texto expositivo sobre navegación"
+          ],
+          correct: [1],
+          feedbackOk: "¡Correcto! Relata una escena con personajes y acciones en prosa.",
+          feedbackErr: "Cuenta unos hechos protagonizados por un capitán en un barco."
+        },
+        {
+          id: "fa_2",
+          q: "2. ¿Cuál es su intención?",
+          options: [
+            "Expresar sentimientos de soledad y melancolía en verso.",
+            "Describir las partes técnicas de un barco antiguo.",
+            "Contar acontecimientos que ocurren en un barco en el mar."
+          ],
+          correct: [2],
+          feedbackOk: "¡Muy bien! Su intención es relatar sucesos.",
+          feedbackErr: "Fíjate en las acciones: navegaba, golpeaban, miraba, apareció una nube."
+        },
+        {
+          id: "fa_3",
+          q: "3. ¿Qué finalidad puede tener?",
+          options: [
+            "Entretener al lector con el comienzo de una historia de aventuras.",
+            "Informar de una previsión meteorológica en alta mar.",
+            "Conmover al lector mediante el ritmo y la rima de sus versos."
+          ],
+          correct: [0],
+          feedbackOk: "¡Exacto! Como relato literario, busca entretener e interesar al lector.",
+          feedbackErr: "Es un fragmento narrativo literario cuya finalidad es entretener."
+        },
+        {
+          id: "fa_4",
+          q: "4. ¿Qué tipo de lenguaje utiliza?",
+          options: [
+            "Lenguaje poético en verso con rima consonante.",
+            "Lenguaje narrativo y descriptivo en prosa.",
+            "Lenguaje científico y técnico sobre el océano."
+          ],
+          correct: [1],
+          feedbackOk: "¡Así es! Combina la narración de acciones con la descripción del entorno.",
+          feedbackErr: "Está redactado en prosa y describe el mar, el barco y la nube."
+        },
+        {
+          id: "fa_5",
+          q: "5. ¿Cómo sería su estructura completa?",
+          options: [
+            "Versos y estrofas encadenadas.",
+            "Introducción, desarrollo teórico y conclusión.",
+            "Planteamiento, nudo y desenlace."
+          ],
+          correct: [2],
+          feedbackOk: "¡Correcto! Toda narración se estructura en planteamiento, nudo y desenlace.",
+          feedbackErr: "Al tratarse de un texto narrativo, su estructura consta de planteamiento, nudo y desenlace."
+        },
+        {
+          id: "fa_6",
+          q: "6. ¿Quién cuenta los hechos?",
+          options: [
+            "El propio capitán narrando en primera persona.",
+            "Un narrador en tercera persona que observa desde fuera.",
+            "El yo poético expresando sus emociones ante el mar."
+          ],
+          correct: [1],
+          feedbackOk: "¡Muy bien! Dice «el capitán miraba» (3.ª persona).",
+          feedbackErr: "Los verbos están en 3.ª persona («navegaba», «miraba», «apareció»)."
+        },
+        {
+          id: "fa_7",
+          q: "7. Elige el grupo con tres características que permiten identificarlo:",
+          options: [
+            "Tiene 8 versos medidos, 2 estrofas y rima en los versos pares.",
+            "Carece de personajes y acciones, centrándose solo en emociones íntimas.",
+            "Tiene personajes (el capitán), acciones en un espacio (el mar) y está en prosa."
+          ],
+          correct: [2],
+          feedbackOk: "¡Perfecto! Esos tres elementos definen claramente el texto narrativo.",
+          feedbackErr: "Identifica los rasgos propios de la narración: personaje, espacio/acciones y prosa."
+        }
+      ],
+
+      actFinalB: [
+        {
+          id: "fb_1",
+          q: "1. ¿Qué tipo de texto es el Texto 2 de evaluación?",
+          options: [
+            "Es un texto narrativo sobre un viaje en barco",
+            "Es un texto poético organizado en versos",
+            "Es una descripción científica de la costa"
+          ],
+          correct: [1],
+          feedbackOk: "¡Correcto! Está escrito en verso y expresa sentimientos ante el mar.",
+          feedbackErr: "Fíjate en su disposición en líneas cortas (versos) y su lenguaje figurado."
+        },
+        {
+          id: "fb_2",
+          q: "2. ¿Cuál es su intención y qué sentimientos transmite?",
+          options: [
+            "Contar una aventura marítima llena de acción y peligro.",
+            "Explicar cómo vuelan las gaviotas al caer la tarde.",
+            "Expresar sentimientos de calma, admiración y nostalgia ante el mar."
+          ],
+          correct: [2],
+          feedbackOk: "¡Muy bien! Transmite serenidad, belleza y recuerdo emocional.",
+          feedbackErr: "Versos como «Mi corazón guarda el eco de la brisa» reflejan sentimientos."
+        },
+        {
+          id: "fb_3",
+          q: "3. ¿Qué tipo de lenguaje utiliza y qué recurso aparece en «El mar abraza la orilla»?",
+          options: [
+            "Lenguaje objetivo y directo; «El mar abraza la orilla» es una comparación.",
+            "Lenguaje expresivo y figurado; «El mar abraza la orilla» es una personificación.",
+            "Lenguaje narrativo en prosa; «El mar abraza la orilla» es una descripción real."
+          ],
+          correct: [1],
+          feedbackOk: "¡Excelente! Abrazar es una acción humana atribuida al mar (personificación).",
+          feedbackErr: "El mar no tiene brazos para abrazar: es una personificación dentro de un lenguaje figurado."
+        },
+        {
+          id: "fb_4",
+          q: "4. ¿Cómo está organizado (estructura)?",
+          options: [
+            "En 4 versos organizados en 1 estrofa.",
+            "En un párrafo con planteamiento, nudo y desenlace.",
+            "En 8 versos organizados en 2 estrofas."
+          ],
+          correct: [2],
+          feedbackOk: "¡Exacto! Consta de 8 versos divididos en 2 estrofas de 4 versos.",
+          feedbackErr: "Cuenta las líneas del poema: son 8 versos en total."
+        },
+        {
+          id: "fb_5",
+          q: "5. ¿Quién habla en este texto?",
+          options: [
+            "El capitán del barco en tercera persona.",
+            "El yo poético («Mi corazón guarda el eco...»).",
+            "Un narrador externo que cuenta una historia."
+          ],
+          correct: [1],
+          feedbackOk: "¡Muy bien! En poesía habla el yo poético.",
+          feedbackErr: "En el poema no hay capitán ni narrador, sino un «yo poético»."
+        },
+        {
+          id: "fb_6",
+          q: "6. Elige las tres características que lo diferencian del Texto 1:",
+          options: [
+            "Tiene más personajes que el Texto 1, está escrito en prosa y relata un viaje largo.",
+            "Presenta acciones en orden cronológico, tiene un narrador externo y carece de figuras literarias.",
+            "Está en verso con ritmo y rima, usa recursos literarios y no tiene planteamiento, nudo y desenlace."
+          ],
+          correct: [2],
+          feedbackOk: "¡Enhorabuena! Has completado todo el dosier reflexionando sobre cada diferencia.",
+          feedbackErr: "Repasa lo que distingue al poema frente al relato: verso/ritmo, recursos literarios y ausencia de estructura narrativa."
+        }
+      ]
+    };
+
+    (function () {
+      const STORAGE_KEY = "lengua_1eso_narrativo_poetico_v3";
+      let state = {
+        studentName: "",
+        currentStep: 0,
+        sideTextsVisible: true,
+        sideFilter: "both",
+        answers: {}
+      };
+
+      const totalSteps = 8;
+
+      function showModal(title, message, buttons) {
+        const backdrop = document.getElementById("customModal");
+        const titleEl = document.getElementById("modalTitle");
+        const msgEl = document.getElementById("modalMessage");
+        const actionsEl = document.getElementById("modalActions");
+        if (!backdrop || !titleEl || !msgEl || !actionsEl) return;
+
+        titleEl.textContent = title;
+        msgEl.textContent = message;
+        actionsEl.innerHTML = "";
+
+        buttons.forEach((btnCfg) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = btnCfg.className || "btn-primary";
+          btn.textContent = btnCfg.label;
+          btn.addEventListener("click", () => {
+            backdrop.classList.remove("open");
+            if (typeof btnCfg.onClick === "function") {
+              btnCfg.onClick();
+            }
+          });
+          actionsEl.appendChild(btn);
+        });
+
+        backdrop.classList.add("open");
+      }
+
+      function loadState() {
+        try {
+          const saved = localStorage.getItem(STORAGE_KEY);
+          if (saved) {
+            const parsed = JSON.parse(saved);
+            state = { ...state, ...parsed };
+          }
+        } catch (e) {
+          console.warn("No se pudo cargar progreso previo", e);
+        }
+      }
+
+      function saveState() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch (e) {
+          console.warn("No se pudo guardar progreso", e);
+        }
+        updateProgress();
+      }
+
+      function speakText(elementId, btn) {
+        if (!("speechSynthesis" in window)) {
+          showModal("Lectura en voz alta", "Tu navegador no soporta la lectura automática en voz alta.", [
+            { label: "Entendido", className: "btn-primary" }
+          ]);
+          return;
+        }
+        if (window.speechSynthesis.speaking) {
+          window.speechSynthesis.cancel();
+          document.querySelectorAll(".btn-tts").forEach((b) => {
+            b.textContent = "🔊 Escuchar";
+          });
+          return;
+        }
+        const el = document.getElementById(elementId);
+        if (!el) return;
+        const utterance = new SpeechSynthesisUtterance(el.innerText);
+        utterance.lang = "es-ES";
+        utterance.rate = 0.95;
+        btn.textContent = "⏹️ Detener";
+        utterance.onend = () => {
+          btn.textContent = "🔊 Escuchar";
+        };
+        window.speechSynthesis.speak(utterance);
+      }
+
+      function renderMCQList(containerId, items) {
+        const container = document.getElementById(containerId);
+        if (!container) return;
+        container.innerHTML = "";
+
+        const letters = ["A", "B", "C", "D"];
+
+        items.forEach((item) => {
+          const card = document.createElement("div");
+          card.className = "q-item";
+
+          if (item.quote) {
+            const quote = document.createElement("div");
+            quote.className = "q-quote";
+            quote.textContent = item.quote;
+            card.appendChild(quote);
+          }
+
+          const title = document.createElement("p");
+          title.className = "q-title";
+          title.textContent = item.q;
+          card.appendChild(title);
+
+          const grid = document.createElement("div");
+          grid.className = "options-grid";
+
+          const feedback = document.createElement("div");
+          feedback.className = "feedback-msg";
+
+          const savedIdx = state.answers[item.id];
+          const isLocked = savedIdx !== undefined;
+
+          item.options.forEach((optText, idx) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "opt-btn";
+            btn.innerHTML = `<span class="opt-letter">${letters[idx]}</span><span>${optText}</span>`;
+
+            if (isLocked) {
+              btn.disabled = true;
+              const isOk = item.correct.includes(savedIdx);
+              if (savedIdx === idx) {
+                btn.classList.add(isOk ? "selected-correct" : "selected-wrong");
+                feedback.textContent = isOk ? item.feedbackOk : item.feedbackErr;
+                feedback.className = "feedback-msg show " + (isOk ? "ok" : "err");
+              } else if (!isOk && item.correct.includes(idx)) {
+                btn.classList.add("reveal-correct");
+              }
+            }
+
+            btn.addEventListener("click", () => {
+              if (state.answers[item.id] !== undefined) return;
+
+              state.answers[item.id] = idx;
+              saveState();
+
+              const isOk = item.correct.includes(idx);
+              const allBtns = grid.querySelectorAll(".opt-btn");
+              allBtns.forEach((b, bIdx) => {
+                b.disabled = true;
+                if (bIdx === idx) {
+                  b.classList.add(isOk ? "selected-correct" : "selected-wrong");
+                } else if (!isOk && item.correct.includes(bIdx)) {
+                  b.classList.add("reveal-correct");
+                }
+              });
+
+              feedback.textContent = isOk ? item.feedbackOk : item.feedbackErr;
+              feedback.className = "feedback-msg show " + (isOk ? "ok" : "err");
+            });
+
+            grid.appendChild(btn);
+          });
+
+          card.appendChild(grid);
+          card.appendChild(feedback);
+          container.appendChild(card);
+        });
+      }
+
+      function renderAct2() {
+        const container = document.getElementById("act2-container");
+        if (!container) return;
+        container.innerHTML = "";
+
+        const choices = [
+          { code: "N", label: "N · Narrativo" },
+          { code: "P", label: "P · Poema" },
+          { code: "A", label: "A · Ambos" }
+        ];
+
+        ACTIVITIES_DATA.act2.forEach((row) => {
+          const div = document.createElement("div");
+          div.className = "classify-row";
+
+          const stmt = document.createElement("div");
+          stmt.className = "classify-statement";
+          stmt.textContent = row.text;
+          div.appendChild(stmt);
+
+          const btnGroup = document.createElement("div");
+          btnGroup.className = "npa-group";
+
+          const savedCode = state.answers[row.id];
+          const isLocked = savedCode !== undefined;
+
+          choices.forEach((ch) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "npa-btn";
+            btn.textContent = ch.label;
+
+            if (isLocked) {
+              btn.disabled = true;
+              const isOk = savedCode === row.correct;
+              if (savedCode === ch.code) {
+                btn.classList.add(isOk ? "selected-correct" : "selected-wrong");
+              } else if (!isOk && ch.code === row.correct) {
+                btn.classList.add("reveal-correct");
+              }
+            }
+
+            btn.addEventListener("click", () => {
+              if (state.answers[row.id] !== undefined) return;
+
+              state.answers[row.id] = ch.code;
+              saveState();
+
+              const isOk = ch.code === row.correct;
+              const allBtns = btnGroup.querySelectorAll(".npa-btn");
+              allBtns.forEach((b, bIdx) => {
+                b.disabled = true;
+                const codeAtIdx = choices[bIdx].code;
+                if (codeAtIdx === ch.code) {
+                  b.classList.add(isOk ? "selected-correct" : "selected-wrong");
+                } else if (!isOk && codeAtIdx === row.correct) {
+                  b.classList.add("reveal-correct");
+                }
+              });
+            });
+
+            btnGroup.appendChild(btn);
+          });
+
+          div.appendChild(btnGroup);
+          container.appendChild(div);
+        });
+      }
+
+      function getAllQuestions() {
+        const all = [];
+        ["act1", "act3a", "act3b", "act4", "act5", "act6", "actFinalA", "actFinalB"].forEach((key) => {
+          ACTIVITIES_DATA[key].forEach((q) => {
+            all.push({ id: q.id, isCorrect: () => q.correct.includes(state.answers[q.id]) });
+          });
+        });
+        ACTIVITIES_DATA.act2.forEach((q) => {
+          all.push({ id: q.id, isCorrect: () => state.answers[q.id] === q.correct });
+        });
+        return all;
+      }
+
+      function updateProgress() {
+        const all = getAllQuestions();
+        const answeredCount = all.filter((q) => state.answers[q.id] !== undefined).length;
+        const correctCount = all.filter((q) => q.isCorrect()).length;
+        const pct = Math.round((answeredCount / all.length) * 100);
+
+        const bar = document.getElementById("progressBar");
+        const txt = document.getElementById("progressText");
+        if (bar) bar.style.width = pct + "%";
+        if (txt) txt.textContent = `Progreso: ${answeredCount}/${all.length} (${pct}%)`;
+
+        const stepGroups = {
+          1: ACTIVITIES_DATA.act1,
+          2: ACTIVITIES_DATA.act2,
+          3: [...ACTIVITIES_DATA.act3a, ...ACTIVITIES_DATA.act3b],
+          4: ACTIVITIES_DATA.act4,
+          5: ACTIVITIES_DATA.act5,
+          6: ACTIVITIES_DATA.act6,
+          7: [...ACTIVITIES_DATA.actFinalA, ...ACTIVITIES_DATA.actFinalB]
+        };
+
+        Object.entries(stepGroups).forEach(([stepNum, items]) => {
+          const tab = document.querySelector(`.tab[data-step="${stepNum}"]`);
+          if (!tab) return;
+          const done = items.every((item) => state.answers[item.id] !== undefined);
+          tab.classList.toggle("completed", done);
+        });
+
+        const scoreSummary = document.getElementById("scoreSummary");
+        if (scoreSummary) {
+          const grade10 = ((correctCount / all.length) * 10).toFixed(1);
+          scoreSummary.innerHTML = `Has respondido <strong>${answeredCount} de ${all.length}</strong> cuestiones.<br>
+          Aciertos actuales: <strong>${correctCount} / ${all.length}</strong> (Nota orientativa: <strong>${grade10} / 10</strong>).`;
+        }
+      }
+
+      function updateSplitLayout(stepIndex) {
+        const step0 = document.getElementById("step-0");
+        const workspace = document.getElementById("workspaceLayout");
+        const sidePane = document.getElementById("sideTextsPane");
+        const toggleBtn = document.getElementById("btnToggleSplit");
+
+        if (stepIndex === 0) {
+          step0?.classList.add("active");
+          workspace?.classList.add("hidden");
+          if (toggleBtn) toggleBtn.style.display = "none";
+          return;
+        }
+
+        step0?.classList.remove("active");
+        workspace?.classList.remove("hidden");
+        if (toggleBtn) toggleBtn.style.display = "inline-flex";
+
+        const hasOwnTexts = stepIndex === 6 || stepIndex === 7;
+        const shouldShowSide = state.sideTextsVisible && !hasOwnTexts;
+
+        if (shouldShowSide) {
+          sidePane?.classList.remove("collapsed");
+          workspace?.classList.remove("single-column");
+        } else {
+          sidePane?.classList.add("collapsed");
+          workspace?.classList.add("single-column");
+        }
+
+        if (toggleBtn) {
+          toggleBtn.textContent = shouldShowSide ? "📖 Panel Textos: Visible" : "📖 Panel Textos: Oculto";
+          toggleBtn.classList.toggle("active-toggle", shouldShowSide);
+        }
+      }
+
+      function applySideFilter(filter) {
+        state.sideFilter = filter;
+        const t1 = document.getElementById("side-card-t1");
+        const t2 = document.getElementById("side-card-t2");
+        if (t1) t1.style.display = filter === "both" || filter === "t1" ? "block" : "none";
+        if (t2) t2.style.display = filter === "both" || filter === "t2" ? "block" : "none";
+
+        document.querySelectorAll(".side-tab").forEach((btn) => {
+          btn.classList.toggle("active", btn.dataset.sideText === filter);
+        });
+      }
+
+      function goToStep(stepIndex) {
+        if (stepIndex < 0 || stepIndex >= totalSteps) return;
+        state.currentStep = stepIndex;
+        saveState();
+
+        document.querySelectorAll(".step-panel").forEach((panel) => {
+          const panelStep = Number(panel.id.replace("step-", ""));
+          panel.classList.toggle("active", panelStep === stepIndex);
+        });
+
+        document.querySelectorAll(".tab").forEach((tab) => {
+          tab.classList.toggle("active", Number(tab.dataset.step) === stepIndex);
+        });
+
+        updateSplitLayout(stepIndex);
+
+        const prevBtn = document.getElementById("btnPrev");
+        const nextBtn = document.getElementById("btnNext");
+        const indicator = document.getElementById("stepIndicator");
+
+        if (prevBtn) prevBtn.disabled = stepIndex === 0;
+        if (nextBtn) {
+          nextBtn.disabled = stepIndex === totalSteps - 1;
+          nextBtn.textContent = stepIndex === totalSteps - 1 ? "Finalizado 🏆" : "Siguiente ➡️";
+        }
+        if (indicator) indicator.textContent = `Paso ${stepIndex + 1} de ${totalSteps}`;
+
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+
+      function downloadReport() {
+        const all = getAllQuestions();
+        const answeredCount = all.filter((q) => state.answers[q.id] !== undefined).length;
+        const correctCount = all.filter((q) => q.isCorrect()).length;
+        const grade10 = ((correctCount / all.length) * 10).toFixed(1);
+        const name = state.studentName.trim() || "Alumno/a sin nombre";
+        const dateStr = new Date().toLocaleDateString("es-ES");
+
+        const lines = [
+          "==========================================================",
+          "LENGUA CASTELLANA Y LITERATURA · 1.º ESO",
+          "Dosier interactivo: Texto narrativo y texto poético",
+          "==========================================================",
+          `Alumno/a: ${name}`,
+          `Fecha: ${dateStr}`,
+          `Preguntas respondidas: ${answeredCount} de ${all.length}`,
+          `Aciertos: ${correctCount} de ${all.length}`,
+          `Calificación: ${grade10} / 10`,
+          "==========================================================",
+          "",
+          "DETALLE DE RESPUESTAS:"
+        ];
+
+        const sections = [
+          { title: "ACTIVIDAD 1 · Comprendemos los textos", items: ACTIVITIES_DATA.act1 },
+          { title: "ACTIVIDAD 3A · Estructura del texto narrativo", items: ACTIVITIES_DATA.act3a },
+          { title: "ACTIVIDAD 3B · Estructura del poema", items: ACTIVITIES_DATA.act3b },
+          { title: "ACTIVIDAD 4 · Descubrimos quién habla", items: ACTIVITIES_DATA.act4 },
+          { title: "ACTIVIDAD 5 · El lenguaje de los poemas", items: ACTIVITIES_DATA.act5 },
+          { title: "ACTIVIDAD 6 · Clasificamos textos desconocidos", items: ACTIVITIES_DATA.act6 },
+          { title: "ACTIVIDAD FINAL (Parte A) · Texto narrativo", items: ACTIVITIES_DATA.actFinalA },
+          { title: "ACTIVIDAD FINAL (Parte B) · Texto poético", items: ACTIVITIES_DATA.actFinalB }
+        ];
+
+        sections.forEach((sec) => {
+          lines.push(`\n--- ${sec.title} ---`);
+          sec.items.forEach((item) => {
+            const chosenIdx = state.answers[item.id];
+            const chosenText = chosenIdx !== undefined ? item.options[chosenIdx] : "(Sin responder)";
+            const ok = chosenIdx !== undefined && item.correct.includes(chosenIdx) ? "CORRECTO" : "REVISAR";
+            lines.push(`${item.q}`);
+            lines.push(`   Respuesta: ${chosenText} [${ok}]`);
+          });
+        });
+
+        lines.push("\n--- ACTIVIDAD 2 · ¿Narración (N), Poema (P) o Ambos (A)? ---");
+        ACTIVITIES_DATA.act2.forEach((row) => {
+          const val = state.answers[row.id] || "(Sin responder)";
+          const ok = val === row.correct ? "CORRECTO" : "REVISAR";
+          lines.push(`${row.text} -> Elegido: ${val} (Correcta: ${row.correct}) [${ok}]`);
+        });
+
+        const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        const safeName = name.replace(/[^a-zA-Z0-9áéíóúÁÉÍÓÚñÑ_-]/g, "_");
+        a.download = `Resultados_Lengua_${safeName}.txt`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }
+
+      function initApp() {
+        loadState();
+
+        const nameInput = document.getElementById("studentName");
+        if (nameInput) {
+          nameInput.value = state.studentName || "";
+          nameInput.addEventListener("input", (e) => {
+            state.studentName = e.target.value;
+            saveState();
+          });
+        }
+
+        renderMCQList("act1-container", ACTIVITIES_DATA.act1);
+        renderAct2();
+        renderMCQList("act3a-container", ACTIVITIES_DATA.act3a);
+        renderMCQList("act3b-container", ACTIVITIES_DATA.act3b);
+        renderMCQList("act4-container", ACTIVITIES_DATA.act4);
+        renderMCQList("act5-container", ACTIVITIES_DATA.act5);
+        renderMCQList("act6-container", ACTIVITIES_DATA.act6);
+        renderMCQList("actFinalA-container", ACTIVITIES_DATA.actFinalA);
+        renderMCQList("actFinalB-container", ACTIVITIES_DATA.actFinalB);
+
+        document.querySelectorAll(".tab").forEach((tab) => {
+          tab.addEventListener("click", () => {
+            goToStep(Number(tab.dataset.step));
+          });
+        });
+
+        document.getElementById("btnPrev")?.addEventListener("click", () => goToStep(state.currentStep - 1));
+        document.getElementById("btnNext")?.addEventListener("click", () => goToStep(state.currentStep + 1));
+
+        document.getElementById("btnToggleSplit")?.addEventListener("click", () => {
+          const sidePane = document.getElementById("sideTextsPane");
+          const workspace = document.getElementById("workspaceLayout");
+          const toggleBtn = document.getElementById("btnToggleSplit");
+          const isCurrentlyHidden = sidePane?.classList.contains("collapsed");
+
+          if (isCurrentlyHidden) {
+            state.sideTextsVisible = true;
+            sidePane?.classList.remove("collapsed");
+            workspace?.classList.remove("single-column");
+            if (toggleBtn) {
+              toggleBtn.textContent = "📖 Panel Textos: Visible";
+              toggleBtn.classList.add("active-toggle");
+            }
+          } else {
+            state.sideTextsVisible = false;
+            sidePane?.classList.add("collapsed");
+            workspace?.classList.add("single-column");
+            if (toggleBtn) {
+              toggleBtn.textContent = "📖 Panel Textos: Oculto";
+              toggleBtn.classList.remove("active-toggle");
+            }
+          }
+          saveState();
+        });
+
+        document.querySelectorAll(".side-tab").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            applySideFilter(btn.dataset.sideText);
+            saveState();
+          });
+        });
+
+        document.querySelectorAll(".btn-tts").forEach((btn) => {
+          btn.addEventListener("click", () => speakText(btn.dataset.target, btn));
+        });
+
+        document.getElementById("btnCheckAll")?.addEventListener("click", () => {
+          updateProgress();
+          const summaryEl = document.getElementById("scoreSummary");
+          showModal("📊 Puntuación obtenida", summaryEl ? summaryEl.innerText : "", [
+            { label: "¡Genial!", className: "btn-primary" }
+          ]);
+        });
+
+        document.getElementById("btnDownloadReport")?.addEventListener("click", downloadReport);
+        document.getElementById("btnPrint")?.addEventListener("click", () => window.print());
+        document.getElementById("btnDownloadZip")?.addEventListener("click", async () => {
+          if (typeof JSZip === "undefined") {
+            showModal("Error al crear ZIP", "No se pudo cargar el empaquetador ZIP. Comprueba tu conexión a internet.", [
+              { label: "Cerrar", className: "btn-primary" }
+            ]);
+            return;
+          }
+          try {
+            const zip = new JSZip();
+            const docClone = document.documentElement.cloneNode(true);
+            // Eliminar el botón de descarga del ZIP en la versión final del alumno
+            const zipBtnInClone = docClone.querySelector("#btnDownloadZip");
+            if (zipBtnInClone) zipBtnInClone.remove();
+            const zipScriptInClone = docClone.querySelector('script[src*="jszip"]');
+            if (zipScriptInClone) zipScriptInClone.remove();
+
+            const cleanHtml = "<!DOCTYPE html>\n" + docClone.outerHTML;
+            zip.file("index.html", cleanHtml);
+            zip.file(
+              "README.md",
+              "# Dosier Interactivo: Texto Narrativo y Texto Poético (1.º ESO)\n\n" +
+              "## Cómo publicarlo en GitHub Pages\n" +
+              "1. Crea un repositorio nuevo en GitHub.\n" +
+              "2. Sube el archivo `index.html` contenido en este ZIP.\n" +
+              "3. Ve a **Settings -> Pages**, selecciona la rama `main` y la carpeta `/ (root)` y pulsa **Save**.\n"
+            );
+
+            const blob = await zip.generateAsync({ type: "blob" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = "Lengua_1ESO_Narrativo_Poetico_GitHub.zip";
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+          } catch (err) {
+            showModal("Error", "No se pudo generar el archivo ZIP: " + err.message, [
+              { label: "Cerrar", className: "btn-primary" }
+            ]);
+          }
+        });
+        document.getElementById("btnReset")?.addEventListener("click", () => {
+          showModal(
+            "🔄 Reiniciar actividades",
+            "¿Seguro que quieres borrar todas tus respuestas y empezar de nuevo?",
+            [
+              { label: "Cancelar", className: "btn-secondary" },
+              {
+                label: "Sí, borrar todo",
+                className: "btn-danger",
+                onClick: () => {
+                  state.answers = {};
+                  saveState();
+                  renderMCQList("act1-container", ACTIVITIES_DATA.act1);
+                  renderAct2();
+                  renderMCQList("act3a-container", ACTIVITIES_DATA.act3a);
+                  renderMCQList("act3b-container", ACTIVITIES_DATA.act3b);
+                  renderMCQList("act4-container", ACTIVITIES_DATA.act4);
+                  renderMCQList("act5-container", ACTIVITIES_DATA.act5);
+                  renderMCQList("act6-container", ACTIVITIES_DATA.act6);
+                  renderMCQList("actFinalA-container", ACTIVITIES_DATA.actFinalA);
+                  renderMCQList("actFinalB-container", ACTIVITIES_DATA.actFinalB);
+                  goToStep(0);
+                  updateProgress();
+                }
+              }
+            ]
+          );
+        });
+
+        applySideFilter(state.sideFilter || "both");
+        goToStep(state.currentStep || 0);
+        updateProgress();
+      }
+
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", initApp);
+      } else {
+        initApp();
+      }
+    })();
+  </script>
+
+</body></html>
